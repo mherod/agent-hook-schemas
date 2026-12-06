@@ -21,7 +21,7 @@ describe("Claude agent tool reference updates", () => {
     for (const name of additions) {
       expect(ClaudeCodeBuiltinToolNameSchema.safeParse(name).success, name).toBe(true);
     }
-    expect(ClaudeCodeBuiltinToolNameSchema.options).toHaveLength(46);
+    expect(ClaudeCodeBuiltinToolNameSchema.options).toHaveLength(54);
     for (const name of ["Bash", "Agent", "Read", "TaskCreate", "TaskStop", "WebSearch"]) {
       expect(ClaudeCodeBuiltinToolNameSchema.safeParse(name).success).toBe(true);
     }

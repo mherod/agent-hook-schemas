@@ -10,6 +10,7 @@ export const BashToolInputSchema = z.object({
   description: z.string().optional(),
   timeout: OptionalNumberField,
   run_in_background: OptionalBooleanField,
+  dangerouslyDisableSandbox: OptionalBooleanField,
 });
 export type BashToolInput = z.infer<typeof BashToolInputSchema>;
 
@@ -19,6 +20,19 @@ export const BashToolResponseSchema = z
     stdout: z.string(),
     stderr: z.string(),
     interrupted: OptionalBooleanField,
+    bashEditDiff: z.object({
+      changedFiles: z.array(z.string()).optional(),
+      createdFiles: z.array(z.string()).optional(),
+      deletedFiles: z.array(z.string()).optional(),
+      files: z.array(z.object({
+        filePath: z.string(), hunks: z.array(JsonObjectSchema).optional(),
+        created: OptionalBooleanField, deleted: OptionalBooleanField,
+      }).loose()).optional(),
+      moreFiles: OptionalNumberField,
+      unavailable: OptionalBooleanField,
+      skipped: OptionalBooleanField,
+      shared: OptionalBooleanField,
+    }).loose().optional(),
     isImage: OptionalBooleanField,
     noOutputExpected: OptionalBooleanField,
   })
@@ -51,10 +65,21 @@ export type EditToolResponse = z.infer<typeof EditToolResponseSchema>;
 
 export const ReadToolInputSchema = z.object({
   file_path: z.string(),
+  pages: z.string().optional(),
+  allow_large: OptionalBooleanField,
   offset: OptionalNumberField,
   limit: OptionalNumberField,
 });
 export type ReadToolInput = z.infer<typeof ReadToolInputSchema>;
+
+export const NotebookEditToolInputSchema = z.object({
+  notebook_path: z.string(),
+  new_source: z.string(),
+  cell_id: z.string().optional(),
+  cell_type: z.enum(["code", "markdown"]).optional(),
+  edit_mode: z.enum(["replace", "insert", "delete"]).optional(),
+}).loose();
+export type NotebookEditToolInput = z.infer<typeof NotebookEditToolInputSchema>;
 
 /** File content returned by `Read`. */
 export const ReadToolResponseTextSchema = z
@@ -101,6 +126,15 @@ export const GrepToolInputSchema = z.object({
   glob: z.string().optional(),
   output_mode: z.enum(["content", "files_with_matches", "count"]).optional(),
   "-i": OptionalBooleanField,
+  "-A": OptionalNumberField,
+  "-B": OptionalNumberField,
+  "-C": OptionalNumberField,
+  context: OptionalNumberField,
+  "-n": OptionalBooleanField,
+  "-o": OptionalBooleanField,
+  type: z.string().optional(),
+  head_limit: OptionalNumberField,
+  offset: OptionalNumberField,
   multiline: OptionalBooleanField,
 });
 export type GrepToolInput = z.infer<typeof GrepToolInputSchema>;
@@ -118,6 +152,7 @@ export const GrepToolResponseSchema = z
 export type GrepToolResponse = z.infer<typeof GrepToolResponseSchema>;
 
 export const WebFetchToolInputSchema = z.object({
+  offset: OptionalNumberField,
   url: z.string(),
   prompt: z.string(),
 });
@@ -190,6 +225,7 @@ export type ToolSearchToolResponse = z.infer<typeof ToolSearchToolResponseSchema
 /** Agent SDK 0.3.278 AgentInput, with permissive compatibility fields. */
 export const AgentToolInputSchema = z.object({
   prompt: z.string(),
+  effort: z.enum(["low", "medium", "high", "xhigh", "max"]).optional(),
   // Keep description optional for compatibility with existing captures.
   description: z.string().optional(),
   subagent_type: z.string().optional(),
@@ -206,6 +242,8 @@ export type AgentToolInput = z.infer<typeof AgentToolInputSchema>;
 
 export const AskUserQuestionOptionSchema = z.object({
   label: z.string(),
+  description: z.string().optional(),
+  preview: z.string().optional(),
 });
 export type AskUserQuestionOption = z.infer<typeof AskUserQuestionOptionSchema>;
 
@@ -220,6 +258,8 @@ export type AskUserQuestionItem = z.infer<typeof AskUserQuestionItemSchema>;
 export const AskUserQuestionToolInputSchema = z.object({
   questions: z.array(AskUserQuestionItemSchema),
   answers: z.record(z.string(), z.string()).optional(),
+  annotations: z.record(z.string(), z.object({ preview: z.string().optional(), notes: z.string().optional() }).loose()).optional(),
+  metadata: z.object({ source: z.string().optional() }).loose().optional(),
 });
 export type AskUserQuestionToolInput = z.infer<typeof AskUserQuestionToolInputSchema>;
 

@@ -103,6 +103,9 @@ export const HookEventNameSchema = z.enum([
  */
 export const HookEventNameInputSchema = HookEventNameSchema.or(z.string());
 export type HookEventName = z.infer<typeof HookEventNameSchema>;
+/** SDK callbacks additionally receive Interrupt. Settings use HookEventNameSchema. */
+export const ClaudeSdkHookEventNameSchema = z.enum([...HookEventNameSchema.options, "Interrupt"]);
+export type ClaudeSdkHookEventName = z.infer<typeof ClaudeSdkHookEventNameSchema>;
 
 export const SessionStartSourceSchema = z.enum([
   "startup",
@@ -232,7 +235,7 @@ export const PermissionDestinationSchema = z.enum([
 export type PermissionDestination = z.infer<typeof PermissionDestinationSchema>;
 
 /**
- * Built-in Claude Code tool names from the tools reference (2026-09-21).
+ * Built-in Claude Code tool names from the tools reference (2026-12-06).
  * Availability depends on the version, model, provider and session settings. MCP tools use
  * {@link McpToolNamePattern} instead (`mcp__<server>__<tool>`).
  */
@@ -254,22 +257,30 @@ export const ClaudeCodeBuiltinToolNameSchema = z.enum([
   "Grep",
   "ListAgents",
   "ListMcpResourcesTool",
+  "ListPlugins",
+  "ListSkills",
   "LSP",
   "Monitor",
   "NotebookEdit",
   "PowerShell",
+  "propose_skills",
   "PushNotification",
   "Read",
   "ReadMcpResourceTool",
   "RemoteTrigger",
+  "REPL",
   "ReportFindings",
   "ScheduleWakeup",
+  "SearchPlugins",
+  "SearchSkills",
   "SendFeedback",
   "SendMessage",
   "SendUserFile",
   "ShareOnboardingGuide",
   "Skill",
   "SubagentHandback",
+  "SuggestPluginInstall",
+  "SuggestSkills",
   "TaskCreate",
   "TaskGet",
   "TaskList",
@@ -343,10 +354,6 @@ export const PermissionUpdateRemoveRulesSchema = PermissionUpdateRulesPayloadSch
   type: z.literal("removeRules"),
 });
 
-/** Same shape as `addRules` permission updates (hooks reference). */
-export const PermissionSuggestionSchema = PermissionUpdateAddRulesSchema;
-export type PermissionSuggestion = z.infer<typeof PermissionSuggestionSchema>;
-
 export const PermissionUpdateSetModeSchema = z.object({
   type: z.literal("setMode"),
   mode: PermissionModeSchema,
@@ -375,6 +382,8 @@ export const PermissionUpdateEntrySchema = z.discriminatedUnion("type", [
   PermissionUpdateRemoveDirectoriesSchema,
 ]);
 export type PermissionUpdateEntry = z.infer<typeof PermissionUpdateEntrySchema>;
+export const PermissionSuggestionSchema = PermissionUpdateEntrySchema;
+export type PermissionSuggestion = PermissionUpdateEntry;
 
 export const PermissionRequestBehaviorSchema = z.enum(["allow", "deny"]);
 export type PermissionRequestBehavior = z.infer<typeof PermissionRequestBehaviorSchema>;
@@ -410,6 +419,7 @@ export type HookEffort = z.infer<typeof HookEffortSchema>;
 export const McpServerProvenanceSchema = z.object({
   name: z.string(),
   source: z.string(),
+  built_in: z.literal(true).optional(),
 }).loose();
 export type McpServerProvenance = z.infer<typeof McpServerProvenanceSchema>;
 
@@ -505,6 +515,14 @@ export const PreSkillShellCommandInputSchema = HookInputBaseSchema.extend({
 }).loose();
 export type PreSkillShellCommandInput = z.infer<typeof PreSkillShellCommandInputSchema>;
 
+export const ClaudeSdkInterruptInputSchema = HookInputBaseSchema.extend({
+  hook_event_name: z.literal("Interrupt"),
+  source: z.enum(["user", "session", "system"]),
+  reason: z.enum(["stop", "permission_denied", "rewind", "other"]),
+  via: z.enum(["terminal", "client"]).optional(),
+}).loose();
+export type ClaudeSdkInterruptInput = z.infer<typeof ClaudeSdkInterruptInputSchema>;
+
 export const PreToolUseInputSchema = HookInputBaseSchema.extend({
   hook_event_name: z.literal("PreToolUse"),
 })
@@ -532,7 +550,7 @@ export const PostToolUseInputSchema = HookInputBaseSchema.extend({
 })
   .extend(ToolCallCoreSchema.partial().shape)
   .extend({
-    tool_response: JsonObjectSchema.optional(),
+    tool_response: JsonObjectSchema.or(z.string()).optional(),
     tool_use_id: z.string().optional(),
     duration_ms: z.number().optional(),
     mcp_server: McpServerProvenanceSchema.optional(),
@@ -799,7 +817,7 @@ export type ElicitationResultInput = z.infer<typeof ElicitationResultInputSchema
  */
 const UnknownHookEventInputSchema = HookInputBaseSchema.extend({
   hook_event_name: z.string().refine(
-    (name) => !HookEventNameSchema.safeParse(name).success,
+    (name) => !ClaudeSdkHookEventNameSchema.safeParse(name).success,
     { message: "Use specific event schema for known event names" },
   ),
 }).loose();
@@ -812,6 +830,7 @@ export const HookEventInputSchema = z.discriminatedUnion("hook_event_name", [
   UserPromptSubmitInputSchema,
   UserPromptExpansionInputSchema,
   PreSkillShellCommandInputSchema,
+  ClaudeSdkInterruptInputSchema,
   PreToolUseInputSchema,
   PermissionRequestInputSchema,
   PostToolUseInputSchema,
@@ -1067,7 +1086,7 @@ export const HookCommandOutputSchema = z
     stopReason: z.string().optional(),
     suppressOutput: OptionalBooleanField,
     systemMessage: z.string().optional(),
-    decision: z.literal("block").optional(),
+    decision: z.enum(["block", "approve"]).optional(),
     reason: z.string().optional(),
     additionalContext: z.string().optional(),
     sessionTitle: z.string().optional(),
@@ -1181,7 +1200,9 @@ export type PermissionRuleString = z.infer<typeof PermissionRuleStringSchema>;
 export const SettingsPermissionsSchema = z.object({
   allow: z.array(PermissionRuleStringSchema).optional(),
   deny: z.array(PermissionRuleStringSchema).optional(),
-});
+  ask: z.array(PermissionRuleStringSchema).optional(),
+  defaultMode: PermissionModeSchema.optional(),
+}).loose();
 export type SettingsPermissions = z.infer<typeof SettingsPermissionsSchema>;
 
 // ---------------------------------------------------------------------------
@@ -1212,7 +1233,7 @@ export const SettingsPluginsSchema = z.object({
 });
 export type SettingsPlugins = z.infer<typeof SettingsPluginsSchema>;
 
-export const TeammateModeSchema = z.enum(["tmux", "tabs"]);
+export const TeammateModeSchema = z.enum(["in-process", "auto", "tmux", "iterm2"]);
 export type TeammateMode = z.infer<typeof TeammateModeSchema>;
 
 // ---------------------------------------------------------------------------

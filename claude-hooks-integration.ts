@@ -91,8 +91,11 @@ export function claudeToolIfMatches(
     return false;
   }
 
-  if (toolName === "Bash" && typeof toolInput.command === "string") {
+  if ((toolName === "Bash" || toolName === "Monitor") && typeof toolInput.command === "string") {
     return bashHookIfMatches(toolInput.command, pattern);
+  }
+  if (toolName === "PowerShell" && typeof toolInput.command === "string") {
+    return new RegExp(globRe.source, "i").test(toolInput.command);
   }
   if (
     (toolName === "Edit" || toolName === "Write" || toolName === "Read") &&
@@ -119,25 +122,64 @@ function handlerIfPasses(handler: HookHandler, ctx: ClaudeHookResolutionContext)
   return claudeToolIfMatches(ctx.toolName, ctx.toolInput, ifRule);
 }
 
+const claudeLlmHookEvents = new Set<HookEventName>([
+  "PermissionDenied", "PostToolBatch", "PostToolUse", "PostToolUseFailure", "PreToolUse",
+  "Stop", "SubagentStop", "TaskCompleted", "TaskCreated", "TeammateIdle",
+  "UserPromptExpansion", "UserPromptSubmit",
+]);
+
+function supportsClaudeHandler(event: HookEventName, type: HookHandler["type"], subject: string) {
+  if (event === "Setup") return type === "command";
+  if (event === "SessionStart") {
+    // Only later starts have an MCP connection. An empty subject queries the event's capabilities.
+    return type === "command" || (type === "mcp_tool" && ["", "clear", "compact"].includes(subject));
+  }
+  if (type === "prompt" || type === "agent") {
+    return claudeLlmHookEvents.has(event) || (event === "PermissionRequest" && type === "prompt");
+  }
+  return true;
+}
+
+function handlerKey(handler: HookHandler): string {
+  return JSON.stringify(handler, (_key, value: unknown) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+    const record = value as Record<string, unknown>;
+    return Object.fromEntries(Object.keys(record).sort().map(key => [key, record[key]]));
+  });
+}
+
 /**
  * Handlers that would run for this event (merge order, then matcher group order, then hook order).
- * Command, HTTP, MCP, prompt and agent handlers are returned when supported by the event.
+ * Settings share a deduplication scope. Pass each plugin or skill config separately to
+ * preserve the identity of matching handlers belonging to different sources.
  */
 export function resolveMatchingClaudeHandlers(
   config: HooksConfig,
   event: HookEventName,
   ctx: ClaudeHookResolutionContext,
+  scopedConfigs: readonly HooksConfig[] = [],
 ): HookHandler[] {
-  const groups = config[event];
-  if (!groups?.length) return [];
   const out: HookHandler[] = [];
-  for (const g of groups) {
-    const ignoresMatcher = ["UserPromptSubmit", "MessageDisplay", "PostToolBatch", "Stop", "TeammateIdle",
-      "TaskCreated", "TaskCompleted", "CwdChanged", "WorktreeCreate", "WorktreeRemove"].includes(event);
-    if (!ignoresMatcher && !claudeMatcherMatches(g.matcher, ctx.subject, event)) continue;
-    for (const h of g.hooks) {
-      if ((event === "PreModelSwitch" || event === "PostModelSwitch") && (h.type === "prompt" || h.type === "agent")) continue;
-      if (handlerIfPasses(h, ctx)) out.push(h);
+  const ignoresMatcher = ["UserPromptSubmit", "MessageDisplay", "PostToolBatch", "Stop", "TeammateIdle",
+    "TaskCreated", "TaskCompleted", "CwdChanged", "WorktreeCreate", "WorktreeRemove"].includes(event);
+  const bashContext = ctx.toolName === "Monitor" && typeof ctx.toolInput?.command === "string" &&
+    !ctx.toolInput.ws && (event === "PreToolUse" || event === "PermissionRequest")
+    ? { ...ctx, subject: "Bash", toolName: "Bash" } : undefined;
+  for (const scope of [config, ...scopedConfigs]) {
+    const seen = new Set<string>();
+    for (const group of scope[event] ?? []) {
+      const matchesTool = ignoresMatcher || claudeMatcherMatches(group.matcher, ctx.subject, event);
+      const matchesBash = bashContext && (matchesTool || claudeMatcherMatches(group.matcher, "Bash", event));
+      if (!matchesTool && !matchesBash) continue;
+      for (const handler of group.hooks) {
+        if (!supportsClaudeHandler(event, handler.type, ctx.subject)) continue;
+        if (!(matchesTool && handlerIfPasses(handler, ctx)) && !(matchesBash && handlerIfPasses(handler, bashContext))) continue;
+        const key = handlerKey(handler);
+        if (!seen.has(key)) {
+          seen.add(key);
+          out.push(handler);
+        }
+      }
     }
   }
   return out;
@@ -251,11 +293,13 @@ function subjectForClaudeInput(input: HookEventInput): string {
 export function resolveMatchingClaudeHandlersFromInput(
   config: HooksConfig,
   input: HookEventInput,
+  scopedConfigs: readonly HooksConfig[] = [],
 ): HookHandler[] {
   return resolveMatchingClaudeHandlers(
     config,
     (input as { hook_event_name: HookEventName }).hook_event_name,
     claudeResolutionContextFromInput(input),
+    scopedConfigs,
   );
 }
 
@@ -341,6 +385,8 @@ export function claudePermissionRuleMatches(
   if (toolName === "Bash") {
     return typeof toolInput.command === "string" && simpleGlobToRegExp(parsed.pattern).test(toolInput.command);
   }
+  // Command-pattern matching above selects hooks. It does not authorize Monitor or PowerShell commands.
+  if (toolName === "Monitor" || toolName === "PowerShell") return parsed.pattern === "*";
   return claudeToolIfMatches(toolName, toolInput, rule);
 }
 
@@ -350,18 +396,18 @@ export function claudePermissionRuleMatches(
  *
  * Evaluation order (matching Claude Code behaviour):
  * 1. If any `deny` rule matches → `"deny"`
- * 2. If any `allow` rule matches → `"allow"`
- * 3. Otherwise → `undefined` (falls through to permission mode / prompt)
+ * 2. Evaluate ask rules, then allow rules. An unmatched call falls through to the permission mode.
  */
 export function evaluateSettingsPermissions(
   permissions: SettingsPermissions | undefined,
   toolName: string,
   toolInput: Record<string, unknown>,
-): "allow" | "deny" | undefined {
+): "allow" | "deny" | "ask" | undefined {
   if (!permissions) return undefined;
   if (permissions.deny?.some((r) => claudePermissionRuleMatches(r, toolName, toolInput))) {
     return "deny";
   }
+  if (permissions.ask?.some((r) => claudePermissionRuleMatches(r, toolName, toolInput))) return "ask";
   if (permissions.allow?.some((r) => claudePermissionRuleMatches(r, toolName, toolInput))) {
     return "allow";
   }
@@ -397,6 +443,8 @@ export function mergeClaudeSettings(
   let disableAllHooks = false;
   const allow: PermissionRuleString[] = [];
   const deny: PermissionRuleString[] = [];
+  const ask: PermissionRuleString[] = [];
+  const permissionOptions: SettingsPermissions = {};
   const env: Record<string, string> = {};
 
   for (let i = 0; i < files.length; i++) {
@@ -416,6 +464,8 @@ export function mergeClaudeSettings(
     // Permissions
     if (data.permissions?.allow) allow.push(...data.permissions.allow);
     if (data.permissions?.deny) deny.push(...data.permissions.deny);
+    if (data.permissions?.ask) ask.push(...data.permissions.ask);
+    if (data.permissions?.defaultMode !== undefined) permissionOptions.defaultMode = data.permissions.defaultMode;
 
     // Env
     if (data.env) Object.assign(env, data.env);
@@ -426,6 +476,8 @@ export function mergeClaudeSettings(
     settings: {
       hooks,
       permissions: {
+        ...permissionOptions,
+        ...(ask.length ? { ask } : {}),
         ...(allow.length ? { allow } : {}),
         ...(deny.length ? { deny } : {}),
       },

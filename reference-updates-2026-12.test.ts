@@ -9,6 +9,108 @@ const command = { type: "command" as const, command: "check" };
 const mcp = { type: "mcp_tool" as const, server: "tools", tool: "check" };
 const group = { hooks: [command] };
 
+describe("Claude Code release contracts", () => {
+  test("parses managed tool failures, permission suggestions and legacy approvals", () => {
+    const failure = { hook_event_name: "PostToolUse", tool_name: "Bash", tool_response: "Tool failed" };
+    expect(claude.ParseHookInput(failure).success).toBe(true);
+    expect(claude.PostToolUseInputSchema.parse(failure).tool_response).toBe("Tool failed");
+    const suggestion = { type: "addDirectories", destination: "session", directories: ["/project/docs"] };
+    const request = { hook_event_name: "PermissionRequest", permission_suggestions: [suggestion] };
+    expect(claude.ParseHookInput(request).success).toBe(true);
+    expect(claude.PermissionSuggestionSchema).toBe(claude.PermissionUpdateEntrySchema);
+    expect(claude.HookCommandOutputSchema.parse({ decision: "approve" }).decision).toBe("approve");
+    expect(claude.McpServerProvenanceSchema.parse({ name: "tools", source: "sdk", built_in: true }).built_in).toBe(true);
+    expect(claude.McpServerProvenanceSchema.safeParse({ name: "tools", source: "sdk", built_in: false }).success).toBe(false);
+  });
+
+  test("distinguishes SDK interrupts from command-hook registrations", () => {
+    expect(claude.HookEventNameSchema.options).toHaveLength(34);
+    expect(claude.ClaudeSdkHookEventNameSchema.options).toHaveLength(35);
+    expect(claude.ClaudeSdkHookEventNameSchema.parse("Interrupt")).toBe("Interrupt");
+    expect(claude.HookEventNameSchema.safeParse("Interrupt").success).toBe(false);
+    expect(claude.ParseHookInput({ hook_event_name: "Interrupt", source: "user", reason: "stop", via: "client" }).success).toBe(true);
+    expect(claude.ParseHookInput({ hook_event_name: "Interrupt", source: "user", reason: "invalid" }).success).toBe(false);
+  });
+
+  test("resolves only supported handler kinds for every registered event", () => {
+    const all = [command, { type: "http" as const, url: "https://example.test" }, mcp,
+      { type: "prompt" as const, prompt: "Review" }, { type: "agent" as const, prompt: "Review" }];
+    const full = new Set(["PermissionDenied", "PostToolBatch", "PostToolUse", "PostToolUseFailure",
+      "PreToolUse", "Stop", "SubagentStop", "TaskCompleted", "TaskCreated", "TeammateIdle",
+      "UserPromptExpansion", "UserPromptSubmit"]);
+    for (const event of claude.HookEventNameSchema.options) {
+      const expected = event === "Setup" ? [command] : event === "SessionStart" ? [command, mcp]
+        : event === "PermissionRequest" ? all.slice(0, 4) : full.has(event) ? all : all.slice(0, 3);
+      expect(ci.resolveMatchingClaudeHandlers({ [event]: [{ hooks: all }] }, event, { subject: "" })).toEqual(expected);
+    }
+    const config = { SessionStart: [{ hooks: [command, mcp] }] };
+    expect(ci.resolveMatchingClaudeHandlers(config, "SessionStart", { subject: "startup" })).toEqual([command]);
+    expect(ci.resolveMatchingClaudeHandlers(config, "SessionStart", { subject: "compact" })).toEqual([command, mcp]);
+  });
+
+  test("deduplicates matching settings and preserves each plugin or skill's copy", () => {
+    const handler = { ...mcp, input: { first: "a", second: ["b"] } };
+    const equivalent = { ...mcp, input: { second: ["b"], first: "a" } };
+    const config = { PreToolUse: [{ matcher: "Bash", hooks: [handler] }] };
+    const merged = ci.mergeClaudeHooksFiles([{ hooks: config }, { hooks: { PreToolUse: [{ hooks: [equivalent] }] } }]);
+    if (!merged.ok) throw merged.error;
+    const input = claude.PreToolUseInputSchema.parse({ hook_event_name: "PreToolUse", tool_name: "Bash" });
+    expect(ci.resolveMatchingClaudeHandlersFromInput(merged.config, input)).toEqual([handler]);
+    expect(ci.resolveMatchingClaudeHandlersFromInput(merged.config, input, [config, config])).toEqual([handler, handler, handler]);
+  });
+
+  test("matches Monitor commands on the relevant Bash hooks and PowerShell argument filters", () => {
+    const bash = { ...command, if: "Bash(tail *)" };
+    const monitor = { ...command, if: "Monitor(tail *)" };
+    for (const event of ["PreToolUse", "PermissionRequest", "PostToolUse"] as const) {
+      const ctx = { subject: "Monitor", toolName: "Monitor", toolInput: { command: "tail file" } };
+      expect(ci.resolveMatchingClaudeHandlers({ [event]: [{ matcher: "^Bash$", hooks: [bash, monitor] }] }, event, ctx))
+        .toEqual(event === "PostToolUse" ? [] : [bash]);
+      expect(ci.resolveMatchingClaudeHandlers({ [event]: [{ matcher: "Bash", hooks: [command] }] }, event,
+        { ...ctx, toolInput: { ws: { url: "wss://example.test" } } })).toEqual([]);
+    }
+    const input = claude.PreToolUseInputSchema.parse({ hook_event_name: "PreToolUse", tool_name: "Monitor", tool_input: { command: "tail file" } });
+    expect(ci.resolveMatchingClaudeHandlersFromInput({ PreToolUse: [{ matcher: "Monitor", hooks: [monitor, bash] }] }, input)).toEqual([monitor, bash]);
+    expect(ci.claudeToolIfMatches("PowerShell", { command: "Get-ChildItem docs" }, "PowerShell(Get-ChildItem *)")).toBe(true);
+    expect(ci.claudePermissionRuleMatches("PowerShell(Get-ChildItem *)", "PowerShell", { command: "Get-ChildItem docs" })).toBe(false);
+    expect(ci.claudePermissionRuleMatches("Monitor(*)", "Monitor", {})).toBe(true);
+  });
+
+  test("preserves ask/defaultMode through settings merging and respects deny, ask, allow precedence", () => {
+    const result = ci.mergeClaudeSettings([
+      { permissions: { allow: ["Read"], defaultMode: "plan" } },
+      { permissions: { ask: ["Read"], deny: ["Read(private)"], defaultMode: "default" } },
+    ]);
+    if (!result.ok) throw result.error;
+    const { permissions } = result.settings;
+    expect(permissions).toEqual({ allow: ["Read"], ask: ["Read"], deny: ["Read(private)"], defaultMode: "default" });
+    expect(ci.evaluateSettingsPermissions(permissions, "Read", { file_path: "private" })).toBe("deny");
+    expect(ci.evaluateSettingsPermissions(permissions, "Read", { file_path: "public" })).toBe("ask");
+    for (const teammateMode of ["in-process", "auto", "tmux", "iterm2"] as const) {
+      expect(claude.ClaudeSettingsSchema.parse({ teammateMode }).teammateMode).toBe(teammateMode);
+    }
+    expect(claude.ClaudeSettingsSchema.safeParse({ teammateMode: "tabs" }).success).toBe(false);
+  });
+
+  test("retains documented built-in names, tool arguments and Bash change summaries", () => {
+    for (const name of ["ListPlugins", "ListSkills", "propose_skills", "REPL", "SearchPlugins", "SearchSkills", "SuggestPluginInstall", "SuggestSkills"] as const) {
+      expect(claude.ClaudeCodeBuiltinToolNameSchema.parse(name)).toBe(name);
+    }
+    expect(claude.ReadToolInputSchema.parse({ file_path: "/paper.pdf", pages: "2-3", allow_large: true })).toMatchObject({ pages: "2-3", allow_large: true });
+    expect(claude.WebFetchToolInputSchema.parse({ url: "https://example.test", prompt: "read", offset: 12 }).offset).toBe(12);
+    expect(claude.BashToolInputSchema.parse({ command: "test", dangerouslyDisableSandbox: false }).dangerouslyDisableSandbox).toBe(false);
+    const diff = { createdFiles: ["new"], deletedFiles: ["old"], files: [{ filePath: "new", created: true, hunks: [] }] };
+    expect(claude.BashToolResponseSchema.parse({ stdout: "", stderr: "", bashEditDiff: diff }).bashEditDiff).toEqual(diff);
+    expect(claude.AgentToolInputSchema.parse({ prompt: "check", effort: "high" }).effort).toBe("high");
+    const grep = { pattern: "abc", "-C": 2, "-A": 1, "-B": 1, "-n": true, "-o": true, context: 2, type: "ts", head_limit: 10, offset: 5 };
+    expect(claude.GrepToolInputSchema.parse(grep)).toEqual(grep);
+    const question = { questions: [], annotations: { Q: { notes: "note", preview: "preview" } }, metadata: { source: "review" } };
+    expect(claude.AskUserQuestionToolInputSchema.parse(question)).toEqual(question);
+    expect(claude.NotebookEditToolInputSchema.safeParse({ notebook_path: "/n.ipynb", new_source: "1+2", edit_mode: "insert", cell_type: "code" }).success).toBe(true);
+    expect(claude.NotebookEditToolInputSchema.safeParse({ notebook_path: 7 }).success).toBe(false);
+  });
+});
+
 describe("December hook registrations and failure policies", () => {
   test("parsing and merging retains failure policy on each supported handler", () => {
     for (const onFailure of ["block", "continue"] as const) {
