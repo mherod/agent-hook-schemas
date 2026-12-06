@@ -18,6 +18,7 @@ export * from "./antigravity-tool-schemas.ts";
 // ---------------------------------------------------------------------------
 
 export const AntigravityHookEventNameSchema = z.enum([
+  "SessionStart",
   "PreToolUse",
   "PostToolUse",
   "PreInvocation",
@@ -45,6 +46,7 @@ export type AntigravityToolMatcherGroup = z.infer<typeof AntigravityToolMatcherG
 export const AntigravityHookSpecSchema = z
   .object({
     enabled: OptionalBooleanField,
+    SessionStart: z.array(AntigravityCommandHookHandlerSchema).optional(),
     PreToolUse: z.array(AntigravityToolMatcherGroupSchema).optional(),
     PostToolUse: z.array(AntigravityToolMatcherGroupSchema).optional(),
     PreInvocation: z.array(AntigravityCommandHookHandlerSchema).optional(),
@@ -66,6 +68,9 @@ export type AntigravityHooksFile = z.infer<typeof AntigravityHooksFileSchema>;
 export const AntigravityHookInputBaseSchema = z
   .object({
     conversationId: OptionalStringField,
+    hookEventName: AntigravityHookEventNameSchema.optional(),
+    cwd: OptionalStringField,
+    lastUserInput: OptionalStringField,
     workspacePaths: z.array(z.string()).optional(),
     transcriptPath: OptionalStringField,
     artifactDirectoryPath: OptionalStringField,
@@ -74,22 +79,30 @@ export const AntigravityHookInputBaseSchema = z
   .loose();
 export type AntigravityHookInputBase = z.infer<typeof AntigravityHookInputBaseSchema>;
 
+export const AntigravitySessionStartInputSchema = AntigravityHookInputBaseSchema.extend({
+  hookEventName: z.literal("SessionStart").optional(),
+});
+export type AntigravitySessionStartInput = z.infer<typeof AntigravitySessionStartInputSchema>;
+
 /** Antigravity tool call representation in hook stdin / stdout step injections. */
 export const AntigravityToolCallSchema = z
   .object({
     name: z.string(),
+    id: OptionalStringField,
     args: JsonObjectSchema.optional(),
   })
   .loose();
 export type AntigravityToolCall = z.infer<typeof AntigravityToolCallSchema>;
 
 export const AntigravityPreToolUseInputSchema = AntigravityHookInputBaseSchema.extend({
+  hookEventName: z.literal("PreToolUse").optional(),
   toolCall: AntigravityToolCallSchema.optional(),
   stepIdx: OptionalNumberField,
 }).loose();
 export type AntigravityPreToolUseInput = z.infer<typeof AntigravityPreToolUseInputSchema>;
 
 export const AntigravityPostToolUseInputSchema = AntigravityHookInputBaseSchema.extend({
+  hookEventName: z.literal("PostToolUse").optional(),
   toolCall: AntigravityToolCallSchema.optional(),
   stepIdx: OptionalNumberField,
   error: OptionalStringField,
@@ -97,18 +110,21 @@ export const AntigravityPostToolUseInputSchema = AntigravityHookInputBaseSchema.
 export type AntigravityPostToolUseInput = z.infer<typeof AntigravityPostToolUseInputSchema>;
 
 export const AntigravityPreInvocationInputSchema = AntigravityHookInputBaseSchema.extend({
+  hookEventName: z.literal("PreInvocation").optional(),
   invocationNum: OptionalNumberField,
   initialNumSteps: OptionalNumberField,
 }).loose();
 export type AntigravityPreInvocationInput = z.infer<typeof AntigravityPreInvocationInputSchema>;
 
 export const AntigravityPostInvocationInputSchema = AntigravityHookInputBaseSchema.extend({
+  hookEventName: z.literal("PostInvocation").optional(),
   invocationNum: OptionalNumberField,
   initialNumSteps: OptionalNumberField,
 }).loose();
 export type AntigravityPostInvocationInput = z.infer<typeof AntigravityPostInvocationInputSchema>;
 
 export const AntigravityStopInputSchema = AntigravityHookInputBaseSchema.extend({
+  hookEventName: z.literal("Stop").optional(),
   executionNum: OptionalNumberField,
   terminationReason: OptionalStringField,
   error: OptionalStringField,
@@ -117,6 +133,10 @@ export const AntigravityStopInputSchema = AntigravityHookInputBaseSchema.extend(
 export type AntigravityStopInput = z.infer<typeof AntigravityStopInputSchema>;
 
 /** Parse hook stdin for a specific Antigravity lifecycle event. */
+export function ParseAntigravityHookInput(
+  event: "SessionStart",
+  json: unknown,
+): ReturnType<typeof AntigravitySessionStartInputSchema.safeParse>;
 export function ParseAntigravityHookInput(
   event: "PreToolUse",
   json: unknown,
@@ -142,6 +162,7 @@ export function ParseAntigravityHookInput(
   json: unknown,
 ):
   | ReturnType<typeof AntigravityPreToolUseInputSchema.safeParse>
+  | ReturnType<typeof AntigravitySessionStartInputSchema.safeParse>
   | ReturnType<typeof AntigravityPostToolUseInputSchema.safeParse>
   | ReturnType<typeof AntigravityPreInvocationInputSchema.safeParse>
   | ReturnType<typeof AntigravityPostInvocationInputSchema.safeParse>
@@ -151,6 +172,8 @@ export function ParseAntigravityHookInput(
   json: unknown,
 ) {
   switch (event) {
+    case "SessionStart":
+      return AntigravitySessionStartInputSchema.safeParse(json);
     case "PreToolUse":
       return AntigravityPreToolUseInputSchema.safeParse(json);
     case "PostToolUse":
@@ -173,6 +196,7 @@ export function ParseAntigravityHookInput(
 /** Permission decisions supported exclusively on `PreToolUse`. */
 export const AntigravityPreToolUseDecisionSchema = z.enum([
   "allow",
+  "auto_approve",
   "deny",
   "ask",
   "force_ask",
@@ -182,7 +206,7 @@ export type AntigravityPreToolUseDecision = z.infer<typeof AntigravityPreToolUse
 
 export const AntigravityPreToolUseStdoutSchema = z
   .object({
-    decision: AntigravityPreToolUseDecisionSchema.optional(),
+    decision: AntigravityPreToolUseDecisionSchema,
     reason: OptionalStringField,
     permissionOverrides: z.array(z.string()).optional(),
     overwrite: JsonObjectSchema.optional(),
@@ -197,16 +221,23 @@ export const AntigravityStepInjectionSchema = z
   .object({
     toolCall: AntigravityToolCallSchema.optional(),
     userMessage: OptionalStringField,
+    systemMessage: z.object({ systemMessage: z.string(), metadata: JsonObjectSchema.optional() }).loose().optional(),
+    errorMessage: z.object({ userMessage: z.string() }).loose().optional(),
     ephemeralMessage: OptionalStringField,
   })
   .loose();
 export type AntigravityStepInjection = z.infer<typeof AntigravityStepInjectionSchema>;
 
-export const AntigravityPreInvocationStdoutSchema = z
+export const AntigravitySessionStartStdoutSchema = z
   .object({
     injectSteps: z.array(AntigravityStepInjectionSchema).optional(),
   })
   .loose();
+export type AntigravitySessionStartStdout = z.infer<typeof AntigravitySessionStartStdoutSchema>;
+
+export const AntigravityPreInvocationStdoutSchema = AntigravitySessionStartStdoutSchema.extend({
+  terminationBehavior: z.enum(["", "terminate"]).optional(),
+});
 export type AntigravityPreInvocationStdout = z.infer<typeof AntigravityPreInvocationStdoutSchema>;
 
 export const AntigravityTerminationBehaviorSchema = z.enum([
@@ -241,6 +272,10 @@ export type AntigravityStopStdout = z.infer<typeof AntigravityStopStdoutSchema>;
 
 /** Parse hook stdout for a specific Antigravity lifecycle event. */
 export function ParseAntigravityHookOutput(
+  event: "SessionStart",
+  json: unknown,
+): ReturnType<typeof AntigravitySessionStartStdoutSchema.safeParse>;
+export function ParseAntigravityHookOutput(
   event: "PreToolUse",
   json: unknown,
 ): ReturnType<typeof AntigravityPreToolUseStdoutSchema.safeParse>;
@@ -265,6 +300,7 @@ export function ParseAntigravityHookOutput(
   json: unknown,
 ):
   | ReturnType<typeof AntigravityPreToolUseStdoutSchema.safeParse>
+  | ReturnType<typeof AntigravitySessionStartStdoutSchema.safeParse>
   | ReturnType<typeof AntigravityPostToolUseStdoutSchema.safeParse>
   | ReturnType<typeof AntigravityPreInvocationStdoutSchema.safeParse>
   | ReturnType<typeof AntigravityPostInvocationStdoutSchema.safeParse>
@@ -274,6 +310,8 @@ export function ParseAntigravityHookOutput(
   json: unknown,
 ) {
   switch (event) {
+    case "SessionStart":
+      return AntigravitySessionStartStdoutSchema.safeParse(json);
     case "PreToolUse":
       return AntigravityPreToolUseStdoutSchema.safeParse(json);
     case "PostToolUse":

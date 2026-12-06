@@ -344,6 +344,7 @@ export const SharedHookStdoutCommonFieldsSchema = z.object({
 export type SharedHookStdoutCommonFields = z.infer<typeof SharedHookStdoutCommonFieldsSchema>;
 
 export const HookShellSchema = z.enum(["bash", "powershell"]);
+export const HookFailurePolicySchema = z.enum(["continue", "block"]);
 
 export const HookHandlerCommonSchema = z.object({
   if: OptionalStringField,
@@ -355,6 +356,7 @@ export const HookHandlerCommonSchema = z.object({
 /** Command hook handler shape shared by Claude and Codex `hooks.json`. */
 export const CommandHookHandlerSchema = HookHandlerCommonSchema.extend({
   type: z.literal("command"),
+  onFailure: HookFailurePolicySchema.optional(),
   command: z.string(),
   args: z.array(z.string()).optional(),
   async: OptionalBooleanField,

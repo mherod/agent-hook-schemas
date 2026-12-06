@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   CommandHookHandlerSchema,
   HookHandlerCommonSchema,
+  HookFailurePolicySchema,
   HookShellSchema,
   JsonObjectSchema,
   OptionalBooleanField,
@@ -65,6 +66,7 @@ export const HookEventNameSchema = z.enum([
   "InstructionsLoaded",
   "UserPromptSubmit",
   "UserPromptExpansion",
+  "PreSkillShellCommand",
   "PreToolUse",
   "PermissionRequest",
   "PostToolUse",
@@ -492,6 +494,17 @@ export const UserPromptExpansionInputSchema = hookStdinLoose("UserPromptExpansio
 });
 export type UserPromptExpansionInput = z.infer<typeof UserPromptExpansionInputSchema>;
 
+export const PreSkillShellCommandInputSchema = HookInputBaseSchema.extend({
+  hook_event_name: z.literal("PreSkillShellCommand"),
+  tool_name: z.enum(["Bash", "PowerShell"]),
+  tool_input: z.object({ command: z.string() }).loose(),
+  tool_use_id: z.string(),
+  command_name: z.string(),
+  command_source: z.string().optional(),
+  invoked_by: z.enum(["user", "claude", "other"]),
+}).loose();
+export type PreSkillShellCommandInput = z.infer<typeof PreSkillShellCommandInputSchema>;
+
 export const PreToolUseInputSchema = HookInputBaseSchema.extend({
   hook_event_name: z.literal("PreToolUse"),
 })
@@ -798,6 +811,7 @@ export const HookEventInputSchema = z.discriminatedUnion("hook_event_name", [
   InstructionsLoadedInputSchema,
   UserPromptSubmitInputSchema,
   UserPromptExpansionInputSchema,
+  PreSkillShellCommandInputSchema,
   PreToolUseInputSchema,
   PermissionRequestInputSchema,
   PostToolUseInputSchema,
@@ -871,6 +885,11 @@ export const HookSpecificPreToolUseOutputSchema = SharedHookSpecificPreToolUseOu
   permissionDecision: PreToolPermissionDecisionSchema.optional(),
 });
 export type HookSpecificPreToolUseOutput = z.infer<typeof HookSpecificPreToolUseOutputSchema>;
+
+export const HookSpecificPreSkillShellCommandOutputSchema = HookSpecificPreToolUseOutputSchema.extend({
+  hookEventName: z.literal("PreSkillShellCommand"),
+});
+export type HookSpecificPreSkillShellCommandOutput = z.infer<typeof HookSpecificPreSkillShellCommandOutputSchema>;
 
 export const HookSpecificPermissionRequestOutputSchema = BaseHookSpecificOutputSchema.extend({
   hookEventName: z.literal("PermissionRequest"),
@@ -1020,6 +1039,7 @@ export type PostModelSwitchStdout = z.infer<typeof PostModelSwitchStdoutSchema>;
 export const HookSpecificOutputSchema = z.union([
   HookSpecificPreModelSwitchOutputSchema,
   HookSpecificPreToolUseOutputSchema,
+  HookSpecificPreSkillShellCommandOutputSchema,
   HookSpecificPermissionRequestOutputSchema,
   HookSpecificPermissionDeniedOutputSchema,
   HookSpecificSessionStartOutputSchema,
@@ -1079,6 +1099,7 @@ const PromptOrAgentHookPromptFieldsSchema = z.object({
 
 export const HttpHookHandlerSchema = HookHandlerCommonSchema.extend({
   type: z.literal("http"),
+  onFailure: HookFailurePolicySchema.optional(),
   url: z.string(),
   headers: z.record(z.string(), z.string()).optional(),
   allowedEnvVars: z.array(z.string()).optional(),
@@ -1088,6 +1109,7 @@ export type HttpHookHandler = z.infer<typeof HttpHookHandlerSchema>;
 /** Calls an already-connected MCP server; input strings may contain event-field templates. */
 export const McpToolHookHandlerSchema = HookHandlerCommonSchema.extend({
   type: z.literal("mcp_tool"),
+  onFailure: HookFailurePolicySchema.optional(),
   server: z.string(),
   tool: z.string(),
   input: JsonObjectSchema.optional(),

@@ -11,6 +11,7 @@ import {
   createCodexCommandOutputSchema,
   OptionalToolNameField,
   HookShellSchema,
+  HookFailurePolicySchema,
 } from "./common.ts";
 
 // ---------------------------------------------------------------------------
@@ -25,6 +26,8 @@ export const CodexHookEventNameSchema = z.enum([
   "PreToolUse",
   "PermissionRequest",
   "PostToolUse",
+  "PreModelRequest",
+  "PostModelRequest",
   "PreCompact",
   "PostCompact",
   "UserPromptSubmit",
@@ -35,7 +38,7 @@ export const CodexHookEventNameSchema = z.enum([
 export type CodexHookEventName = z.infer<typeof CodexHookEventNameSchema>;
 
 /** Codex SessionStart `source` (`session-start.command.input`). Includes `compact` (post-compaction restart). */
-export const CodexSessionStartSourceSchema = z.enum(["startup", "resume", "clear", "compact"]);
+export const CodexSessionStartSourceSchema = z.enum(["startup", "resume", "clear", "compact", "fork"]);
 export type CodexSessionStartSource = z.infer<typeof CodexSessionStartSourceSchema>;
 
 /** Codex SessionEnd `reason` (`session-end.command.input`). Filters `reason` (currently `"other"`). */
@@ -344,7 +347,41 @@ export const CodexInterruptInputSchema = CodexHookInputBaseSchema.extend({
 }).loose();
 export type CodexInterruptInput = z.infer<typeof CodexInterruptInputSchema>;
 
-/** Discriminated union for Codex hook stdin (twelve events). */
+const CodexModelRequestFieldsSchema = z.object({
+  agent_id: OptionalStringField,
+  agent_type: OptionalStringField,
+  attempt_number: z.uint32(),
+  cwd: z.string(),
+  kind: z.enum(["sampling", "foreground_compaction", "background_compaction"]),
+  model: z.string(),
+  request_id: z.string(),
+  session_id: z.string(),
+  thread_id: z.string(),
+  transcript_path: CodexNullableStringSchema,
+  turn_id: z.string(),
+});
+export const CodexModelRequestTokenUsageSchema = z.object({
+  cache_write_input_tokens: z.int().optional(),
+  cached_input_tokens: z.int(),
+  input_tokens: z.int(),
+  output_tokens: z.int(),
+  reasoning_output_tokens: z.int(),
+  total_tokens: z.int(),
+}).loose();
+export const CodexPreModelRequestInputSchema = CodexModelRequestFieldsSchema.extend({
+  hook_event_name: z.literal("PreModelRequest"),
+}).loose();
+export const CodexPostModelRequestInputSchema = CodexModelRequestFieldsSchema.extend({
+  hook_event_name: z.literal("PostModelRequest"),
+  status: z.enum(["completed", "failed", "cancelled"]),
+  error: CodexNullableStringSchema,
+  response_id: CodexNullableStringSchema,
+  token_usage: CodexModelRequestTokenUsageSchema.nullable(),
+}).loose();
+export type CodexPreModelRequestInput = z.infer<typeof CodexPreModelRequestInputSchema>;
+export type CodexPostModelRequestInput = z.infer<typeof CodexPostModelRequestInputSchema>;
+
+/** Discriminated union for Codex hook stdin. */
 export const CodexHookEventInputSchema = z.discriminatedUnion("hook_event_name", [
   CodexSessionStartInputSchema,
   CodexSessionEndInputSchema,
@@ -358,6 +395,8 @@ export const CodexHookEventInputSchema = z.discriminatedUnion("hook_event_name",
   CodexSubagentStopInputSchema,
   CodexStopInputSchema,
   CodexInterruptInputSchema,
+  CodexPreModelRequestInputSchema,
+  CodexPostModelRequestInputSchema,
 ]);
 export type CodexHookEventInput = z.infer<typeof CodexHookEventInputSchema>;
 
@@ -383,6 +422,7 @@ export type CodexHookEventInput = z.infer<typeof CodexHookEventInputSchema>;
  */
 export const CodexCommandHookHandlerSchema = z.object({
   type: z.literal("command"),
+  onFailure: HookFailurePolicySchema.optional(),
   command: z.string(),
   commandWindows: OptionalStringField,
   timeout: OptionalNumberField,
@@ -403,6 +443,8 @@ export type CodexCommandHookHandler = z.infer<typeof CodexCommandHookHandlerSche
 /** Synchronous MCP hooks use an existing connection; SessionEnd does not support them. */
 export const CodexMcpToolHookHandlerSchema = z.object({
   type: z.literal("mcp_tool"),
+  onFailure: HookFailurePolicySchema.optional(),
+  additionalContextLimit: z.number().int().min(1).max(10000).optional(),
   server: z.string(),
   tool: z.string(),
   input: JsonObjectSchema.optional(),
@@ -439,6 +481,8 @@ export const CodexHooksConfigSchema = z
     SubagentStop: CodexMatcherGroupListSchema,
     Stop: CodexMatcherGroupListSchema,
     Interrupt: CodexMatcherGroupListSchema,
+    PreModelRequest: CodexMatcherGroupListSchema,
+    PostModelRequest: CodexMatcherGroupListSchema,
   })
   .partial()
   .extend({
@@ -753,7 +797,7 @@ export const CodexInterruptStdoutSchema = z.object({
 }).loose();
 export type CodexInterruptStdout = z.infer<typeof CodexInterruptStdoutSchema>;
 
-/** Parse Codex hook stdin (twelve events). */
+/** Parse Codex hook stdin. */
 export function ParseCodexHookInput(json: unknown) {
   return CodexHookEventInputSchema.safeParse(json);
 }

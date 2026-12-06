@@ -16,7 +16,7 @@ export function antigravityMatcherMatches(
   toolName: string,
 ): boolean {
   if (matcher === undefined || matcher === "" || matcher === "*") return true;
-  return regexMatcherMatches(matcher, toolName, { wildcard: false });
+  return regexMatcherMatches(matcher, toolName, { wildcard: false, anchored: true });
 }
 
 /** Parse an Antigravity `hooks.json` file. */
@@ -54,6 +54,7 @@ export function mergeAntigravityHooksFiles(
           ...existing,
           ...spec,
           enabled: spec.enabled ?? existing.enabled,
+          SessionStart: [...(existing.SessionStart ?? []), ...(spec.SessionStart ?? [])],
           PreToolUse: [
             ...(existing.PreToolUse ?? []),
             ...(spec.PreToolUse ?? []),

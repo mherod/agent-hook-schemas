@@ -159,6 +159,7 @@ function toolContextFromInput(
   // Cast to a plain discriminated shape so the switch and property reads type-check cleanly.
   const i = input as { hook_event_name: HookEventName } & Record<string, unknown>;
   switch (i.hook_event_name) {
+    case "PreSkillShellCommand":
     case "PreToolUse":
     case "PermissionRequest":
     case "PostToolUse":
@@ -187,6 +188,7 @@ function subjectForClaudeInput(input: HookEventInput): string {
       return i.prompt as string;
     case "UserPromptExpansion":
       return i.command_name as string;
+    case "PreSkillShellCommand":
     case "PreToolUse":
     case "PermissionRequest":
     case "PostToolUse":

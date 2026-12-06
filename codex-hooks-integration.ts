@@ -95,8 +95,8 @@ export type CodexHookResolutionContext = HookResolutionContext;
 
 function codexMatcherIgnoredForEvent(
   event: CodexHookEventName,
-): event is "UserPromptSubmit" | "Stop" | "Interrupt" {
-  return event === "UserPromptSubmit" || event === "Stop" || event === "Interrupt";
+): boolean {
+  return ["UserPromptSubmit", "Stop", "Interrupt", "PreModelRequest", "PostModelRequest"].includes(event);
 }
 
 function handlerIfPasses(
@@ -173,7 +173,8 @@ export function codexResolutionContextFromInput(
     case "PostCompact":
       return { subject: input.trigger ?? "" };
     case "UserPromptSubmit":
-      return { subject: "" };
+    case "PreModelRequest":
+    case "PostModelRequest":
     case "Stop":
     case "Interrupt":
       return { subject: "" };

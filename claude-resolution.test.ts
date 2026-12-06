@@ -15,6 +15,7 @@ describe("Claude event routing", () => {
     SessionStart: ["source", "startup"], Setup: ["trigger", "init"],
     InstructionsLoaded: ["load_reason", "session_start"], UserPromptSubmit: ["prompt", "Review"],
     UserPromptExpansion: ["command_name", "review"],
+    PreSkillShellCommand: ["tool_name", "Bash"],
     PreToolUse: ["tool_name", "Bash"], PermissionRequest: ["tool_name", "Bash"],
     PostToolUse: ["tool_name", "Bash"], PostToolUseFailure: ["tool_name", "Bash"],
     PermissionDenied: ["tool_name", "Bash"], PostToolBatch: ["", ""],
@@ -39,6 +40,7 @@ describe("Claude event routing", () => {
       const input = ParseHookInput({ hook_event_name: event,
         ...(field ? { [field]: subject } : {}),
         ...(toolEvent ? { tool_input: { command: "git status" } } : {}),
+        ...(event === "PreSkillShellCommand" ? { tool_use_id: "id", command_name: "review", invoked_by: "user" } : {}),
       });
       if (!input.success) throw input.error;
       expect(claudeResolutionContextFromInput(input.data)).toEqual({ subject,
