@@ -1,14 +1,16 @@
 import { z } from "zod";
 
 /**
- * Codex desktop app tool inputs exposed on 2026-09-29.
- * See docs/codex-tools-audit-2026-09-29.md. IDs are opaque strings and objects
+ * Codex desktop app tool inputs observed on 2026-09-29 and 2026-12-06.
+ * The dated name schemas describe each host snapshot. IDs are opaque strings and objects
  * retain host extensions. Parsing never authorizes an action or verifies access.
  */
 const EmptyInputSchema = z.object({}).loose();
 const PageIdSchema = z.object({ page_id: z.string() }).loose();
 const SpaceIdSchema = z.object({ space_id: z.string() }).loose();
 const ThreadHostFields = { hostId: z.string().optional(), threadId: z.string() };
+const ThreadSourceSchema = z.enum(["codex", "chatgpt"]);
+const ThreadSpeedSchema = z.enum(["standard", "fast", "ultrafast"]);
 const ReasoningEffortSchema = z.enum(["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]);
 const RecipientSchema = z.object({
   id: z.string(), role: z.enum(["viewer", "commenter", "editor"]), type: z.enum(["user", "workspace_group"]),
@@ -77,6 +79,7 @@ export const CodexAppCreateSpaceToolInputSchema = z.object({
 
 export const CodexAppCreateThreadToolInputSchema = z.object({
   model: z.string().optional(), prompt: z.string(),
+  speed: ThreadSpeedSchema.optional(),
   target: z.discriminatedUnion("type", [
     z.object({
       type: z.literal("project"), projectId: z.string(),
@@ -88,7 +91,7 @@ export const CodexAppCreateThreadToolInputSchema = z.object({
             z.object({ type: z.literal("working-tree") }).loose(),
             z.object({
               type: z.literal("branch"), branchName: z.string(),
-              onMissing: z.literal("create-branch").optional(),
+              onMissing: z.enum(["create-branch", "error"]).optional(),
             }).loose(),
           ]).optional(),
         }).loose(),
@@ -156,7 +159,11 @@ export const CodexAppListProjectsToolInputSchema = EmptyInputSchema;
 export const CodexAppListSpacesToolInputSchema = z.object({
   cursor: z.string().optional(), limit: z.number().optional(),
 }).loose();
-export const CodexAppListThreadsToolInputSchema = z.object({ limit: z.number().optional() }).loose();
+export const CodexAppListThreadsToolInputSchema = z.object({
+  archived: z.boolean().optional(), cursor: z.string().optional(), hostId: z.string().optional(),
+  limit: z.number().optional(), mode: z.enum(["recent", "history"]).optional(), projectId: z.string().optional(),
+  source: ThreadSourceSchema.optional(),
+}).loose();
 export const CodexAppLoadWorkspaceDependenciesToolInputSchema = EmptyInputSchema;
 export const CodexAppManagePageCommentToolInputSchema = z.object({
   action: z.enum(["add", "reply", "react", "resolve", "reopen", "edit", "delete_message", "delete_thread"]),
@@ -172,13 +179,14 @@ export const CodexAppMoveProjectToSidebarSectionToolInputSchema = z.object({
   projectId: z.string(), sectionId: z.string().nullable(),
 }).loose();
 export const CodexAppMoveThreadToSidebarSectionToolInputSchema = z.object({
-  ...ThreadHostFields, sectionId: z.string().nullable(),
+  ...ThreadHostFields, sectionId: z.string().nullable(), beforeThreadId: z.string().optional(), source: ThreadSourceSchema.optional(),
 }).loose();
 export const CodexAppNavigateToCodexPageToolInputSchema = z.object({ threadId: z.string() }).loose();
 export const CodexAppOpenInCodexToolInputSchema = z.object({
   placement: z.enum(["right", "bottom"]).optional(),
   target: z.union([
     z.object({ type: z.literal("file"), line: z.number().optional(), path: z.string() }).loose(),
+    z.object({ type: z.literal("library-file"), libraryFileId: z.string() }).loose(),
     z.object({ type: z.literal("page"), pageId: z.string() }).loose(),
     z.object({ type: z.literal("browser"), tabId: z.string().optional(), url: z.string().optional() }).loose(),
     z.object({ type: z.literal("terminal"), sessionId: z.string().optional() }).loose(),
@@ -203,6 +211,7 @@ export const CodexAppReadPageChangesToolInputSchema = z.object({
 }).loose();
 export const CodexAppReadThreadToolInputSchema = z.object({
   ...ThreadHostFields, cursor: z.string().optional(), includeOutputs: z.boolean().optional(),
+  includeTurns: z.boolean().optional(), itemCursor: z.string().optional(), itemLimit: z.number().optional(),
   maxOutputCharsPerItem: z.number().optional(), turnLimit: z.number().optional(),
 }).loose();
 export const CodexAppReadThreadTerminalToolInputSchema = EmptyInputSchema;
@@ -221,10 +230,10 @@ export const CodexAppSendMessageToThreadToolInputSchema = z.object({
   ...ThreadHostFields, model: z.string().optional(), prompt: z.string(), thinking: ReasoningEffortSchema.optional(),
 }).loose();
 export const CodexAppSetThreadArchivedToolInputSchema = z.object({
-  archived: z.boolean(), hostId: z.string().optional(), threadId: z.string().optional(),
+  archived: z.boolean(), hostId: z.string().optional(), threadId: z.string().optional(), source: ThreadSourceSchema.optional(),
 }).loose();
 export const CodexAppSetThreadTitleToolInputSchema = z.object({
-  threadId: z.string().optional(), title: z.string(),
+  threadId: z.string().optional(), title: z.string(), source: ThreadSourceSchema.optional(),
 }).loose();
 export const CodexAppShareThreadToolInputSchema = z.object({
   hostId: z.string().optional(), threadId: z.string().optional(),
@@ -240,10 +249,70 @@ export const CodexAppWaitForPageUpdatesToolInputSchema = z.object({
   after_sequence: z.number(), page_id: z.string(), timeout_ms: z.number().optional(),
 }).loose();
 export const CodexAppWaitThreadsToolInputSchema = z.object({
-  targets: z.array(z.object({
-    afterCursor: z.string().optional(), ...ThreadHostFields,
-  }).loose()).min(1).max(8),
+  targets: z.union([
+    z.array(z.object({ afterCursor: z.string().optional(), ...ThreadHostFields }).loose()).min(1).max(8),
+    z.array(z.object({ clientThreadId: z.string() }).loose()).min(1).max(8),
+  ]),
   timeoutMs: z.number().optional(),
+}).loose();
+
+export const CodexAppArchiveWorktreeToolInputSchema = z.object({
+  root: z.string(), pullRequestIdentityKeys: z.array(z.string()).optional(),
+}).loose();
+export const CodexAppRestoreWorktreeToolInputSchema = z.object({ root: z.string() }).loose();
+export const CodexAppAttachWorktreeToolInputSchema = z.object({ path: z.string() }).loose();
+export const CodexAppCreateWorktreeToolInputSchema = z.object({
+  allowAsync: z.literal(true), ref: z.string(), sourceRoot: z.string().optional(),
+  name: z.string().max(64).regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
+    .refine(name => !/^(?:[0-9a-f]{4,}|con|prn|aux|nul|com[1-9]|lpt[1-9])$/.test(name), "Reserved worktree name").optional(),
+}).loose();
+export const CodexAppGetWorktreeCreationStatusToolInputSchema = z.object({ operationId: z.string() }).loose();
+export const CodexAppCheckAppUpdateToolInputSchema = EmptyInputSchema;
+export const CodexAppCompileLatexDocumentToolInputSchema = z.object({
+  path: z.string(), mainFile: z.string().optional(), root: z.string().optional(),
+}).loose();
+export const CodexAppCreateLatexProjectToolInputSchema = z.object({ path: z.string(), source: z.string().optional() }).loose();
+export const CodexAppConnectSpacesArtifactToolInputSchema = PageIdSchema;
+export const CodexAppCreateSpacesArtifactToolInputSchema = z.object({
+  artifact_type: z.enum(["spreadsheet", "presentation", "canvas"]),
+  destination: z.discriminatedUnion("kind", [
+    z.object({ kind: z.enum(["personal", "workspace_private"]) }).loose(),
+    z.object({ kind: z.literal("page"), page_id: z.string() }).loose(),
+  ]).optional(),
+  idempotency_key: z.string(), source_file_id: z.string().optional(), title: z.string(),
+}).loose();
+export const CodexAppCreateAttachmentToolInputSchema = z.discriminatedUnion("attachment_type", [
+  z.object({ attachment_type: z.literal("worktree"), path: z.string() }).loose(),
+  z.object({ attachment_type: z.literal("pull_request"), url: z.string() }).loose(),
+]);
+export const CodexAppRemoveAttachmentToolInputSchema = CodexAppCreateAttachmentToolInputSchema;
+export const CodexAppListAttachmentsToolInputSchema = EmptyInputSchema;
+export const CodexAppListCloudEnvironmentsToolInputSchema = z.object({ cursor: z.string().optional() }).loose();
+export const CodexAppDeleteThreadToolInputSchema = z.object({ ...ThreadHostFields, source: ThreadSourceSchema.optional() }).loose();
+export const CodexAppMoveThreadToProjectToolInputSchema = CodexAppDeleteThreadToolInputSchema.extend({
+  projectId: z.string().nullable(), beforeThreadId: z.string().optional(),
+});
+export const CodexAppSetThreadReadStateToolInputSchema = CodexAppDeleteThreadToolInputSchema.extend({ read: z.boolean() });
+export const CodexAppSetThreadSpeedToolInputSchema = z.object({ ...ThreadHostFields, speed: ThreadSpeedSchema }).loose();
+export const CodexAppMoveCursorToToolInputSchema = PageIdSchema.extend({ point: z.object({ x: z.number(), y: z.number() }).loose() });
+export const CodexAppReadPageReferenceToolInputSchema = PageIdSchema.extend({ reference: z.string() });
+const accountConnection = z.object({ accountLinkId: z.string(), connectorId: z.string() }).loose();
+export const CodexAppReadPullRequestCheckDiagnosticsToolInputSchema = z.object({
+  account: z.union([
+    z.object({ connection: accountConnection.optional(), hostId: z.string(), hostname: z.string(), login: z.string() }).loose(),
+    accountConnection.extend({ hostId: z.string(), hostname: z.string(), provider: z.literal("gitlab-connector") }),
+  ]).optional(),
+  pullRequest: z.object({ hostname: z.string(), number: z.number(), owner: z.string(), repository: z.string() }).loose(),
+  checkRunId: z.number().optional(), headRevision: z.string().optional(), jobId: z.number().optional(),
+  page: z.number().optional(), pipelineId: z.number().optional(), projectId: z.number().optional(), runId: z.number().optional(),
+}).loose();
+const sidebarOrder = z.enum(["manual", "updated_at"]);
+export const CodexAppUpdateSidebarPreferencesToolInputSchema = z.object({
+  grouping: z.object({ mode: z.enum(["project", "folder", "connection", "list"]) }).loose().optional(),
+  sorting: z.object({ chats: sidebarOrder.optional(), pinned: sidebarOrder.optional() }).loose().optional(),
+}).loose();
+export const CodexAppUpdateUpNextToolInputSchema = z.object({
+  status: z.string().max(90).nullable(), history_summary: z.string().max(300).optional(),
 }).loose();
 
 /** Shared MCP response envelope; individual app result payloads remain opaque. */
@@ -342,7 +411,31 @@ export type CodexAppUpdateSpaceSharingToolInput = z.infer<typeof CodexAppUpdateS
 export type CodexAppWaitForPageUpdatesToolInput = z.infer<typeof CodexAppWaitForPageUpdatesToolInputSchema>;
 export type CodexAppWaitThreadsToolInput = z.infer<typeof CodexAppWaitThreadsToolInputSchema>;
 
-export const CodexAppToolNameSchema = z.enum([
+export type CodexAppArchiveWorktreeToolInput = z.infer<typeof CodexAppArchiveWorktreeToolInputSchema>;
+export type CodexAppAttachWorktreeToolInput = z.infer<typeof CodexAppAttachWorktreeToolInputSchema>;
+export type CodexAppCheckAppUpdateToolInput = z.infer<typeof CodexAppCheckAppUpdateToolInputSchema>;
+export type CodexAppCompileLatexDocumentToolInput = z.infer<typeof CodexAppCompileLatexDocumentToolInputSchema>;
+export type CodexAppConnectSpacesArtifactToolInput = z.infer<typeof CodexAppConnectSpacesArtifactToolInputSchema>;
+export type CodexAppCreateAttachmentToolInput = z.infer<typeof CodexAppCreateAttachmentToolInputSchema>;
+export type CodexAppCreateLatexProjectToolInput = z.infer<typeof CodexAppCreateLatexProjectToolInputSchema>;
+export type CodexAppCreateSpacesArtifactToolInput = z.infer<typeof CodexAppCreateSpacesArtifactToolInputSchema>;
+export type CodexAppCreateWorktreeToolInput = z.infer<typeof CodexAppCreateWorktreeToolInputSchema>;
+export type CodexAppDeleteThreadToolInput = z.infer<typeof CodexAppDeleteThreadToolInputSchema>;
+export type CodexAppGetWorktreeCreationStatusToolInput = z.infer<typeof CodexAppGetWorktreeCreationStatusToolInputSchema>;
+export type CodexAppListAttachmentsToolInput = z.infer<typeof CodexAppListAttachmentsToolInputSchema>;
+export type CodexAppListCloudEnvironmentsToolInput = z.infer<typeof CodexAppListCloudEnvironmentsToolInputSchema>;
+export type CodexAppMoveCursorToToolInput = z.infer<typeof CodexAppMoveCursorToToolInputSchema>;
+export type CodexAppMoveThreadToProjectToolInput = z.infer<typeof CodexAppMoveThreadToProjectToolInputSchema>;
+export type CodexAppReadPageReferenceToolInput = z.infer<typeof CodexAppReadPageReferenceToolInputSchema>;
+export type CodexAppReadPullRequestCheckDiagnosticsToolInput = z.infer<typeof CodexAppReadPullRequestCheckDiagnosticsToolInputSchema>;
+export type CodexAppRemoveAttachmentToolInput = z.infer<typeof CodexAppRemoveAttachmentToolInputSchema>;
+export type CodexAppRestoreWorktreeToolInput = z.infer<typeof CodexAppRestoreWorktreeToolInputSchema>;
+export type CodexAppSetThreadReadStateToolInput = z.infer<typeof CodexAppSetThreadReadStateToolInputSchema>;
+export type CodexAppSetThreadSpeedToolInput = z.infer<typeof CodexAppSetThreadSpeedToolInputSchema>;
+export type CodexAppUpdateSidebarPreferencesToolInput = z.infer<typeof CodexAppUpdateSidebarPreferencesToolInputSchema>;
+export type CodexAppUpdateUpNextToolInput = z.infer<typeof CodexAppUpdateUpNextToolInputSchema>;
+
+export const CodexAppSeptember2026ToolNameSchema = z.enum([
   "automation_update",
   "capture_heap_snapshots",
   "capture_screen_context",
@@ -395,9 +488,54 @@ export const CodexAppToolNameSchema = z.enum([
   "wait_for_page_updates",
   "wait_threads"
 ]);
+/** Tools observed in the December host in addition to the September snapshot. */
+const decemberAppAdditions = [
+  "archive_worktree", "attach_worktree", "check_app_update", "compile_latex_document",
+  "connect_spaces_artifact", "create_attachment", "create_latex_project", "create_spaces_artifact",
+  "create_worktree", "delete_thread", "get_worktree_creation_status", "list_attachments",
+  "list_cloud_environments", "move_cursor_to", "move_thread_to_project", "read_page_reference",
+  "read_pull_request_check_diagnostics", "remove_attachment", "restore_worktree", "set_thread_read_state",
+  "set_thread_speed", "update_sidebar_preferences", "update_up_next",
+] as const;
+export const CodexAppDecember2026ToolNameSchema = z.enum([
+  ...decemberAppAdditions,
+  "automation_update", "capture_heap_snapshots", "capture_screen_context", "create_sidebar_section",
+  "create_thread", "delete_sidebar_section", "end_realtime_voice_call", "fire_confetti", "fork_thread",
+  "get_handoff_status", "get_usage_limits", "handoff_thread", "list_projects", "list_threads",
+  "load_workspace_dependencies", "move_project_to_sidebar_section", "move_thread_to_sidebar_section",
+  "navigate_to_codex_page", "open_in_codex", "read_thread", "read_thread_terminal",
+  "rename_sidebar_section", "reorder_section", "reorder_sidebar_projects", "reorder_sidebar_sections",
+  "send_message_to_thread", "set_thread_archived", "set_thread_title", "share_thread", "uninstall_plugin",
+  "wait_threads",
+]);
+/** Union of both host snapshots for dispatching saved tool calls. */
+export const CodexAppToolNameSchema = z.enum([...CodexAppSeptember2026ToolNameSchema.options, ...decemberAppAdditions]);
 export type CodexAppToolName = z.infer<typeof CodexAppToolNameSchema>;
 
 export const CodexAppToolInputSchemas = {
+  archive_worktree: CodexAppArchiveWorktreeToolInputSchema,
+  attach_worktree: CodexAppAttachWorktreeToolInputSchema,
+  check_app_update: CodexAppCheckAppUpdateToolInputSchema,
+  compile_latex_document: CodexAppCompileLatexDocumentToolInputSchema,
+  connect_spaces_artifact: CodexAppConnectSpacesArtifactToolInputSchema,
+  create_attachment: CodexAppCreateAttachmentToolInputSchema,
+  create_latex_project: CodexAppCreateLatexProjectToolInputSchema,
+  create_spaces_artifact: CodexAppCreateSpacesArtifactToolInputSchema,
+  create_worktree: CodexAppCreateWorktreeToolInputSchema,
+  delete_thread: CodexAppDeleteThreadToolInputSchema,
+  get_worktree_creation_status: CodexAppGetWorktreeCreationStatusToolInputSchema,
+  list_attachments: CodexAppListAttachmentsToolInputSchema,
+  list_cloud_environments: CodexAppListCloudEnvironmentsToolInputSchema,
+  move_cursor_to: CodexAppMoveCursorToToolInputSchema,
+  move_thread_to_project: CodexAppMoveThreadToProjectToolInputSchema,
+  read_page_reference: CodexAppReadPageReferenceToolInputSchema,
+  read_pull_request_check_diagnostics: CodexAppReadPullRequestCheckDiagnosticsToolInputSchema,
+  remove_attachment: CodexAppRemoveAttachmentToolInputSchema,
+  restore_worktree: CodexAppRestoreWorktreeToolInputSchema,
+  set_thread_read_state: CodexAppSetThreadReadStateToolInputSchema,
+  set_thread_speed: CodexAppSetThreadSpeedToolInputSchema,
+  update_sidebar_preferences: CodexAppUpdateSidebarPreferencesToolInputSchema,
+  update_up_next: CodexAppUpdateUpNextToolInputSchema,
   automation_update: CodexAppAutomationUpdateToolInputSchema,
   capture_heap_snapshots: CodexAppCaptureHeapSnapshotsToolInputSchema,
   capture_screen_context: CodexAppCaptureScreenContextToolInputSchema,
@@ -455,6 +593,29 @@ export type CodexAppToolArgs<N extends CodexAppToolName = CodexAppToolName> =
 
 /** Use the tool basename after removing the mcp__codex_app__ transport prefix. */
 export const CodexAppToolInputSchema = z.discriminatedUnion("tool_name", [
+  z.object({ tool_name: z.literal("archive_worktree"), tool_input: CodexAppArchiveWorktreeToolInputSchema }).loose(),
+  z.object({ tool_name: z.literal("attach_worktree"), tool_input: CodexAppAttachWorktreeToolInputSchema }).loose(),
+  z.object({ tool_name: z.literal("check_app_update"), tool_input: CodexAppCheckAppUpdateToolInputSchema }).loose(),
+  z.object({ tool_name: z.literal("compile_latex_document"), tool_input: CodexAppCompileLatexDocumentToolInputSchema }).loose(),
+  z.object({ tool_name: z.literal("connect_spaces_artifact"), tool_input: CodexAppConnectSpacesArtifactToolInputSchema }).loose(),
+  z.object({ tool_name: z.literal("create_attachment"), tool_input: CodexAppCreateAttachmentToolInputSchema }).loose(),
+  z.object({ tool_name: z.literal("create_latex_project"), tool_input: CodexAppCreateLatexProjectToolInputSchema }).loose(),
+  z.object({ tool_name: z.literal("create_spaces_artifact"), tool_input: CodexAppCreateSpacesArtifactToolInputSchema }).loose(),
+  z.object({ tool_name: z.literal("create_worktree"), tool_input: CodexAppCreateWorktreeToolInputSchema }).loose(),
+  z.object({ tool_name: z.literal("delete_thread"), tool_input: CodexAppDeleteThreadToolInputSchema }).loose(),
+  z.object({ tool_name: z.literal("get_worktree_creation_status"), tool_input: CodexAppGetWorktreeCreationStatusToolInputSchema }).loose(),
+  z.object({ tool_name: z.literal("list_attachments"), tool_input: CodexAppListAttachmentsToolInputSchema }).loose(),
+  z.object({ tool_name: z.literal("list_cloud_environments"), tool_input: CodexAppListCloudEnvironmentsToolInputSchema }).loose(),
+  z.object({ tool_name: z.literal("move_cursor_to"), tool_input: CodexAppMoveCursorToToolInputSchema }).loose(),
+  z.object({ tool_name: z.literal("move_thread_to_project"), tool_input: CodexAppMoveThreadToProjectToolInputSchema }).loose(),
+  z.object({ tool_name: z.literal("read_page_reference"), tool_input: CodexAppReadPageReferenceToolInputSchema }).loose(),
+  z.object({ tool_name: z.literal("read_pull_request_check_diagnostics"), tool_input: CodexAppReadPullRequestCheckDiagnosticsToolInputSchema }).loose(),
+  z.object({ tool_name: z.literal("remove_attachment"), tool_input: CodexAppRemoveAttachmentToolInputSchema }).loose(),
+  z.object({ tool_name: z.literal("restore_worktree"), tool_input: CodexAppRestoreWorktreeToolInputSchema }).loose(),
+  z.object({ tool_name: z.literal("set_thread_read_state"), tool_input: CodexAppSetThreadReadStateToolInputSchema }).loose(),
+  z.object({ tool_name: z.literal("set_thread_speed"), tool_input: CodexAppSetThreadSpeedToolInputSchema }).loose(),
+  z.object({ tool_name: z.literal("update_sidebar_preferences"), tool_input: CodexAppUpdateSidebarPreferencesToolInputSchema }).loose(),
+  z.object({ tool_name: z.literal("update_up_next"), tool_input: CodexAppUpdateUpNextToolInputSchema }).loose(),
   z.object({ tool_name: z.literal("automation_update"), tool_input: CodexAppAutomationUpdateToolInputSchema }).loose(),
   z.object({ tool_name: z.literal("capture_heap_snapshots"), tool_input: CodexAppCaptureHeapSnapshotsToolInputSchema }).loose(),
   z.object({ tool_name: z.literal("capture_screen_context"), tool_input: CodexAppCaptureScreenContextToolInputSchema }).loose(),

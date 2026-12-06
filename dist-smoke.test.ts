@@ -56,7 +56,9 @@ describe("dist bundle smoke test", () => {
       expect(entry.ParseCodexBuiltinToolArgs("exec", "text(1);").success).toBe(true);
     }
     for (const entry of [root, codex, app]) {
-      expect(entry.CodexAppToolNameSchema.options).toHaveLength(51);
+      expect(entry.CodexAppToolNameSchema.options).toHaveLength(74);
+      expect(entry.CodexAppDecember2026ToolNameSchema.options).toHaveLength(54);
+      expect(entry.ParseCodexAppToolArgs("update_up_next", { status: null }).success).toBe(true);
       expect(entry.ParseCodexAppToolInput(page)).toEqual({ success: true, data: page });
       expect(entry.ParseCodexAppToolResponse({ content: [{ type: "text", text: "Done" }] }).success).toBe(true);
     }

@@ -1,6 +1,8 @@
 import { describe, expect, expectTypeOf, test } from "bun:test";
 import {
   CodexAppKnownAutomationUpdateToolInputSchema,
+  CodexAppSeptember2026ToolNameSchema,
+  CodexAppDecember2026ToolNameSchema,
   CodexAppToolInputSchemas,
   CodexAppToolNameSchema,
   ParseCodexAppToolArgs,
@@ -11,6 +13,31 @@ import {
 } from "./codex-app-tools.ts";
 
 const cases = {
+  archive_worktree: { valid: { root: "worktree-key", pullRequestIdentityKeys: ["pr"] }, invalid: { root: 2 } },
+  attach_worktree: { valid: { path: "/work/project" }, invalid: {} },
+  check_app_update: { valid: {}, invalid: null },
+  compile_latex_document: { valid: { path: "/project", mainFile: "main.tex", root: "/project" }, invalid: { path: false } },
+  connect_spaces_artifact: { valid: { page_id: "page" }, invalid: { page_id: 2 } },
+  create_attachment: { valid: { attachment_type: "worktree", path: "/work/project" }, invalid: { attachment_type: "worktree", url: "https://example.test/" } },
+  create_latex_project: { valid: { path: "/project", source: "TeX source" }, invalid: { source: "no path" } },
+  create_spaces_artifact: { valid: { artifact_type: "canvas", destination: { kind: "page", page_id: "p" }, idempotency_key: "key", title: "Roadmap" },
+    invalid: { artifact_type: "canvas", destination: { kind: "page" }, idempotency_key: "key", title: "Roadmap" } },
+  create_worktree: { valid: { allowAsync: true, name: "schema-update", ref: "main", sourceRoot: "/project" }, invalid: { allowAsync: false, ref: "main" } },
+  delete_thread: { valid: { threadId: "thread", source: "chatgpt" }, invalid: { threadId: 2 } },
+  get_worktree_creation_status: { valid: { operationId: "op" }, invalid: {} },
+  list_attachments: { valid: {}, invalid: [] },
+  list_cloud_environments: { valid: { cursor: "next" }, invalid: { cursor: 2 } },
+  move_cursor_to: { valid: { page_id: "page", point: { x: 1, y: 2 } }, invalid: { page_id: "page", point: { x: 1 } } },
+  move_thread_to_project: { valid: { threadId: "thread", projectId: null }, invalid: { threadId: "thread" } },
+  read_page_reference: { valid: { page_id: "page", reference: "library-file:result" }, invalid: { page_id: "page", reference: 2 } },
+  read_pull_request_check_diagnostics: { valid: { pullRequest: { hostname: "github.com", number: 1, owner: "org", repository: "repo" }, checkRunId: 1 },
+    invalid: { pullRequest: { number: 1 } } },
+  remove_attachment: { valid: { attachment_type: "pull_request", url: "https://example.test/pr/1" }, invalid: { attachment_type: "pull_request" } },
+  restore_worktree: { valid: { root: "worktree-key" }, invalid: { path: "/work/project" } },
+  set_thread_read_state: { valid: { threadId: "thread", read: false }, invalid: { threadId: "thread", read: "no" } },
+  set_thread_speed: { valid: { threadId: "thread", speed: "ultrafast" }, invalid: { threadId: "thread", speed: "unknown" } },
+  update_sidebar_preferences: { valid: { grouping: { mode: "connection" }, sorting: { pinned: "manual", chats: "updated_at" } }, invalid: { grouping: { mode: "unknown" } } },
+  update_up_next: { valid: { status: null, history_summary: "Finished the check" }, invalid: { status: "x".repeat(91) } },
   automation_update: { valid: { mode: "view", id: "automation" }, invalid: { mode: "view" } },
   capture_heap_snapshots: { valid: {}, invalid: null },
   capture_screen_context: { valid: {}, invalid: [] },
@@ -68,7 +95,13 @@ describe("Codex desktop tool input contracts", () => {
   test("the entire exposed app inventory has fixtures and typed dispatch", () => {
     expect<readonly string[]>(CodexAppToolNameSchema.options.toSorted()).toEqual(Object.keys(cases).toSorted());
     expect(Object.keys(CodexAppToolInputSchemas).toSorted()).toEqual(Object.keys(cases).toSorted());
-    expect(Object.keys(cases)).toHaveLength(51);
+    expect(Object.keys(cases)).toHaveLength(74);
+    const september = CodexAppSeptember2026ToolNameSchema.options;
+    const december = CodexAppDecember2026ToolNameSchema.options;
+    expect(september).toHaveLength(51);
+    expect(december).toHaveLength(54);
+    expect(new Set<string>(september).intersection(new Set<string>(december)).size).toBe(31);
+    expect(new Set<string>([...september, ...december])).toEqual(new Set<string>(CodexAppToolNameSchema.options));
   });
 
   for (const name of CodexAppToolNameSchema.options) {
@@ -102,6 +135,28 @@ describe("Codex desktop tool input contracts", () => {
     const opaque = { mode: "update", id: "automation", future_operation: { arbitrary: true } };
     expect(ParseCodexAppToolArgs("automation_update", opaque)).toEqual({ success: true, data: opaque });
     expect(CodexAppKnownAutomationUpdateToolInputSchema.safeParse(opaque).success).toBe(false);
+  });
+
+  test("applies declared worktree, attachment and status constraints", () => {
+    for (const name of ["abc123", "deadbeef", "con", "com9", "a--b", "Block", "a".repeat(65)]) {
+      expect(ParseCodexAppToolArgs("create_worktree", { allowAsync: true, ref: "main", name }).success).toBe(false);
+    }
+    expect(ParseCodexAppToolArgs("create_worktree", { allowAsync: true, ref: "main" }).success).toBe(true);
+    expect(ParseCodexAppToolArgs("update_up_next", { status: null, history_summary: "x".repeat(301) }).success).toBe(false);
+    expect(ParseCodexAppToolArgs("create_attachment", { attachment_type: "pull_request", url: "https://example.test/pr/2" }).success).toBe(true);
+  });
+
+  test("accepts newly exposed variants of previously observed app tools", () => {
+    const target = { type: "project", projectId: "project", environment: { type: "worktree",
+      startingState: { type: "branch", branchName: "topic", onMissing: "error" } } };
+    expect(ParseCodexAppToolArgs("create_thread", { prompt: "Review", speed: "fast", target }).success).toBe(true);
+    expect(ParseCodexAppToolArgs("create_thread", { prompt: "Review", speed: "unknown", target }).success).toBe(false);
+    expect(ParseCodexAppToolArgs("wait_threads", { targets: [{ clientThreadId: "client" }] }).success).toBe(true);
+    expect(ParseCodexAppToolArgs("wait_threads", { targets: [{ clientThreadId: "client" }, { threadId: "thread" }] }).success).toBe(false);
+    expect(ParseCodexAppToolArgs("open_in_codex", { target: { type: "library-file", libraryFileId: "file" } }).success).toBe(true);
+    expect(ParseCodexAppToolArgs("read_thread", { threadId: "thread", itemLimit: "10" }).success).toBe(false);
+    expect(ParseCodexAppToolArgs("list_threads", { mode: "history", source: "chatgpt", archived: true }).success).toBe(true);
+    expect(ParseCodexAppToolArgs("move_thread_to_sidebar_section", { threadId: "thread", sectionId: null, source: 7 }).success).toBe(false);
   });
 
   test("thread target and starting-state variants preserve their own required fields", () => {
