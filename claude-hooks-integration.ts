@@ -197,8 +197,7 @@ export function claudeResolutionContextFromInput(input: HookEventInput): ClaudeH
 function toolContextFromInput(
   input: HookEventInput,
 ): { toolName?: string; toolInput?: Record<string, unknown> } {
-  // Zod v4 .loose() infers Record<string, unknown> via Prettify, erasing named property types.
-  // Cast to a plain discriminated shape so the switch and property reads type-check cleanly.
+  // The public input union also includes arbitrary future events with unknown fields.
   const i = input as { hook_event_name: HookEventName } & Record<string, unknown>;
   switch (i.hook_event_name) {
     case "PreSkillShellCommand":
@@ -217,7 +216,7 @@ function toolContextFromInput(
 }
 
 function subjectForClaudeInput(input: HookEventInput): string {
-  // Same Zod v4 .loose() cast as toolContextFromInput — all props are unknown without it.
+  // Track all CLI event names while keeping the fallback subject for unregistered events.
   const i = input as { hook_event_name: HookEventName } & Record<string, unknown>;
   switch (i.hook_event_name) {
     case "SessionStart":
@@ -295,9 +294,11 @@ export function resolveMatchingClaudeHandlersFromInput(
   input: HookEventInput,
   scopedConfigs: readonly HooksConfig[] = [],
 ): HookHandler[] {
+  const event = HookEventNameSchema.safeParse(input.hook_event_name);
+  if (!event.success) return [];
   return resolveMatchingClaudeHandlers(
     config,
-    (input as { hook_event_name: HookEventName }).hook_event_name,
+    event.data,
     claudeResolutionContextFromInput(input),
     scopedConfigs,
   );
@@ -431,7 +432,7 @@ export type MergedClaudeSettings = {
  *
  * - **Hooks** are appended per event (same as {@link mergeClaudeHooksFiles}), with
  *   `disableAllHooks` clearing accumulated hooks at the layer that sets it.
- * - **Permissions** `allow`/`deny` arrays are concatenated across layers.
+ * - **Permissions** `allow`, `ask`, and `deny` lists concatenate. Later layers can override `defaultMode`.
  * - **Env** vars are shallow-merged (later layers override earlier ones).
  */
 export function mergeClaudeSettings(

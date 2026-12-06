@@ -15,6 +15,14 @@ const mcp = { type: "mcp_tool" as const, server: "tools", tool: "check" };
 const group = { hooks: [command] };
 
 describe("Claude Code release contracts", () => {
+  test("retains literal event names and declared fields in inferred hook inputs", () => {
+    expectTypeOf<claude.SessionStartInput["hook_event_name"]>().toEqualTypeOf<"SessionStart">();
+    expectTypeOf<claude.SessionStartInput["model"]>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<claude.SubagentStartInput["agent_type"]>().toEqualTypeOf<string | undefined>();
+    const input = { hook_event_name: "SessionStart", model: "model", future_flag: true } as const;
+    expect(claude.SessionStartInputSchema.parse(input)).toEqual(input);
+  });
+
   test("parses managed tool failures, permission suggestions and legacy approvals", () => {
     const failure = { hook_event_name: "PostToolUse", tool_name: "Bash", tool_response: "Tool failed" };
     expect(claude.ParseHookInput(failure).success).toBe(true);
@@ -33,7 +41,11 @@ describe("Claude Code release contracts", () => {
     expect(claude.ClaudeSdkHookEventNameSchema.options).toHaveLength(35);
     expect(claude.ClaudeSdkHookEventNameSchema.parse("Interrupt")).toBe("Interrupt");
     expect(claude.HookEventNameSchema.safeParse("Interrupt").success).toBe(false);
-    expect(claude.ParseHookInput({ hook_event_name: "Interrupt", source: "user", reason: "stop", via: "client" }).success).toBe(true);
+    const interrupt = claude.ParseHookInput({ hook_event_name: "Interrupt", source: "user", reason: "stop", via: "client" });
+    if (!interrupt.success) throw interrupt.error;
+    const config = { Stop: [group], Interrupt: [group] };
+    expect(ci.resolveMatchingClaudeHandlersFromInput(config, interrupt.data)).toEqual([]);
+    expect(ci.claudeResolutionContextFromInput(interrupt.data).subject).toBe("Interrupt");
     expect(claude.ParseHookInput({ hook_event_name: "Interrupt", source: "user", reason: "invalid" }).success).toBe(false);
   });
 

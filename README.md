@@ -2,13 +2,13 @@
 
 [Zod](https://zod.dev) schemas and helpers for **hook stdin/stdout JSON** and **hooks config merging** across AI coding assistants.
 
-Supports [Claude Code](https://docs.anthropic.com/en/docs/claude-code), [OpenAI Codex](https://github.com/openai/codex), GitHub Copilot CLI / cloud agent hooks, [Gemini CLI](https://github.com/google-gemini/gemini-cli), [Cursor](https://www.cursor.com/), and [Google Antigravity](https://www.antigravity.google).
+Supports Claude Code, OpenAI Codex, GitHub Copilot CLI and cloud agent, Gemini CLI, Cursor / Grok Build Agents Window, and Google Antigravity.
 
 ## Features
 
-- **Multi-Platform Coverage** — Typed schemas for Claude Code (33 events), OpenAI Codex (12 events), GitHub Copilot (14 events), Gemini CLI (11 events), Cursor (21 events), and Google Antigravity (5 events).
+- **Event coverage** — Claude Code has 34 registered CLI events, Codex 14, Copilot 14 native event families, Gemini CLI 11, Cursor 21, and Antigravity 6. Claude's Agent SDK also exposes `Interrupt`.
 - **Single-Call Input Parsers** — `ParseHookInput()`, `ParseCodexHookInput()`, `ParseCopilotHookInput()`, `ParseGeminiHookInput()`, `ParseCursorHookInput()`, and `ParseAntigravityHookInput()` validate incoming payloads into discriminated TypeScript types in one call.
-- **Built-in Tool & Agent Schemas** — Schemas for 46 Claude Code tools, 14 Google Antigravity built-in tools, Codex collaboration (V1 & V2) and `update_plan`, 19 core Codex tools, 51 Codex desktop app tools, and Claude task management tools (`TaskCreate`, `TaskUpdate`, etc.). Response validation follows the available contracts; see the Codex coverage limits below.
+- **Tool coverage** — The catalog recognizes 54 Claude Code tool names, 16 current Antigravity tools, 20 core Codex tools, and 74 Codex desktop tool names across two dated inventories. It also models Codex V1/V2 collaboration, `update_plan`, and Claude task management.
 - **Config Merging & Resolution** — Layered configuration mergers (`mergeClaudeHooksFiles`, `mergeCodexHooksFiles`, `mergeCopilotHooksFiles`, `mergeGeminiHooksFiles`, `mergeAntigravityHooksFiles`) that combine user, workspace, and plugin settings in priority order with regex matchers and `if` guards.
 - **Forward-Compatible Design** — Uses `.loose()` on input payloads so future platform versions with new metadata fields pass through without breaking validation.
 - **Zero External Runtime Overhead** — Written in pure TypeScript with `zod` v4+ as the sole dependency; outputs dual-published ESM and `.d.ts` type declarations.
@@ -183,7 +183,7 @@ const copilotResult = CopilotHooksFileSchema.safeParse(hooksJson);
 | Import | Description |
 |--------|-------------|
 | `agent-hook-schemas` | Root barrel — re-exports Claude, Codex, Copilot, Cursor, Gemini, Antigravity, and integration modules |
-| `agent-hook-schemas/antigravity` | Google Antigravity `hooks.json` config, stdin/stdout schemas, 14 built-in tool schemas & parsers, `ParseAntigravityHookInput` |
+| `agent-hook-schemas/antigravity` | Google Antigravity `hooks.json`, stdin/stdout schemas, 16 current tool argument schemas and parsers for older captures |
 | `agent-hook-schemas/antigravity-hooks-integration` | `mergeAntigravityHooksFiles`, `resolveMatchingAntigravityHandlers`, matcher/timeout helpers |
 | `agent-hook-schemas/claude` | Claude Code event schemas, tool input parsers, handler types, stdout schemas |
 | `agent-hook-schemas/claude-agents` | Claude `Agent` / legacy `Task`, `ListAgents`, and `SendMessage` input schemas and parsers |
@@ -202,9 +202,18 @@ const copilotResult = CopilotHooksFileSchema.safeParse(hooksJson);
 | `agent-hook-schemas/cursor` | Cursor stdin, config and event-specific stdout schemas; `ParseCursorHookInput`, `ParseCursorHooksFile`, `ParseCursorHookOutput` |
 | `agent-hook-schemas/common` | Shared shapes where Claude and Codex overlap (import explicitly, not re-exported from root) |
 
-## Reference updates (September 2026)
+## December 2026 reference updates
 
-The [September 21 audit](docs/hook-docs-audit-2026-09-21.md) records the current
+- **Claude Code** registers `PreSkillShellCommand`. Its shell hook accepts either the event's own reply tag or `PreToolUse`. Command, HTTP and MCP handlers preserve `onFailure` during parsing and merging. Use `HookEventNameSchema` for CLI settings and `ClaudeSdkHookEventNameSchema` for the 35 SDK callbacks. [Claude hooks](https://code.claude.com/docs/en/hooks#preskillshellcommand) · [Agent SDK declarations](https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk/v/0.3.337)
+- **Codex** registers the diagnostic `PreModelRequest` and `PostModelRequest` events for each attempt, including retries. Command and MCP handlers preserve `onFailure`. Config parsing retains compatibility entries of type `prompt` and `agent`, and the resolver returns the executable siblings. Event-specific replies validate their own nested `hookEventName`. [Codex hooks](https://developers.openai.com/codex/hooks/) · [Released schemas](https://github.com/openai/codex/tree/rust-v0.174.0/codex-rs/hooks/schema/generated)
+- **Copilot** accepts `modifiedResponse` on subagent stop, preserves per-platform command overrides, and reports the index of each discarded directory entry. The two notification registration spellings share one wire event. [Copilot hooks](https://docs.github.com/en/copilot/reference/hooks-reference)
+- **Cursor / Grok Build Agents Window** requires `version: 1` on the hooks file and accepts recovery guidance in `postToolUseFailure.additional_context`. The cloud schemas below distinguish hosted and self-hosted event availability. [Agents Window hooks](https://docs.grok.com/build/agents-window/hooks)
+- **Gemini CLI** accepts tool-defined JSON arguments and typed MCP transport details. The planner keeps the first matching entry for each name/command pair. If any retained entry requests sequential execution, all retained handlers run in order. Pass an event to `ParseGeminiHookOutput(event, json)` for event-specific feedback requirements. [Gemini hook reference](https://geminicli.com/docs/hooks/reference/) · [Released planner](https://github.com/google-gemini/gemini-cli/blob/v0.72.0/packages/core/src/hooks/hookPlanner.ts)
+- **Antigravity** merges `SessionStart` handlers across layers and validates their injected steps. Its tool matcher uses the complete tool name. The current file and MCP tools have dedicated argument schemas. [Antigravity hooks](https://antigravity.google/docs/hooks/)
+
+## September 2026 reference updates
+
+The [September 21 audit](docs/hook-docs-audit-2026-09-21.md) records that month's
 official sources and verification limits. Claude inputs now type MCP provenance,
 prompt/session metadata, streaming display fields, and background task summaries.
 Outputs accept classifier context, prompt title/suppression fields, context-only
@@ -220,19 +229,19 @@ PascalCase `PreToolUse` resolves Claude tool aliases and `*`/`**` wildcards;
 native camelCase events retain anchored regex matching. `postToolUse` now filters
 on the tool name as documented.
 
+## Tool schemas
+
 ### Agent tools
 
-`ClaudeCodeBuiltinToolNameSchema` now recognizes all 46 names in the
-[Claude tools reference](https://code.claude.com/docs/en/tools-reference), checked
-on September 21, 2026, including `SubagentHandback` (Claude Code v2.1.271+).
-This is a catalog, not a guarantee that every tool is enabled
-in a session. Generic hook parsing still accepts unknown tool names.
+`ClaudeCodeBuiltinToolNameSchema` recognizes the 54 names in the December 6 tools
+reference, including the plugin and skill discovery tools. Availability depends on
+the session. Generic hook parsing accepts additional tool names. [Claude tools reference](https://code.claude.com/docs/en/tools-reference)
 
-`AgentToolInputSchema` follows the optional `subagent_type` and new metadata fields
-in [Agent SDK 0.3.278](https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk/v/0.3.278):
-`name`, `run_in_background`, and `isolation`. It preserves deprecated `team_name`
-and `mode`, optional descriptions from older payloads, and future fields and model
-names. `ClaudeAgentToolInputSchema` also accepts the legacy `Task` name.
+`AgentToolInputSchema` supports optional `subagent_type`, `name`,
+`run_in_background`, `isolation`, and `effort`. It preserves deprecated
+`team_name` and `mode`, optional descriptions from older payloads, and future
+fields and model names. `ClaudeAgentToolInputSchema` also accepts the legacy
+`Task` name. [Agent SDK 0.3.337](https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk/v/0.3.337)
 
 ```ts
 import { ParseClaudeAgentToolInput } from "agent-hook-schemas/claude-agents";
@@ -252,11 +261,8 @@ object. `SendMessageToolInputSchema` types `to`, `message`, `summary`, and
 Claude discovery or messaging responses. Recipient restrictions and availability
 remain runtime checks.
 
-Codex collaboration schemas are based on the
-[rust-v0.153.4 tool definitions](https://github.com/openai/codex/blob/rust-v0.153.4/codex-rs/core/src/tools/handlers/multi_agents_spec.rs).
-That tool-definition file is unchanged in stable `rust-v0.155.1`, checked on
-September 21. This comparison does not establish unchanged runtime behavior.
-Choose the version exposed by your host:
+The host selects the Codex collaboration interface and whether spawn accepts
+`service_tier`. V2 also defines the optional `stop_agent` tool. [Codex 0.174.0 collaboration definitions](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/core/src/tools/handlers/multi_agents_spec.rs)
 
 | Contract | V1 | V2 |
 |---|---|---|
@@ -264,7 +270,7 @@ Choose the version exposed by your host:
 | Send | `send_input` with optional `interrupt` | `send_message`; `followup_task` can start a turn |
 | Discovery | No discovery tool in this group | `list_agents` with optional `path_prefix` |
 | Wait | `wait_agent` requires `targets`; returns a status map | `wait_agent` waits on the mailbox; returns a summary |
-| Lifecycle | `resume_agent` uses `id`; `close_agent` uses `target` | `interrupt_agent` retains the agent |
+| Lifecycle | `resume_agent` uses `id`, `close_agent` uses `target` | `interrupt_agent` retains the agent, `stop_agent` stops a worker |
 
 ```ts
 import {
@@ -287,7 +293,7 @@ and separate any namespace before calling them. Inputs stay loose and retain
 unknown fields without translating them between versions; V1 item fields are
 typed without enforcing each item's runtime requirements. The host selects tools,
 model overrides, and timeout limits. V2 message handlers return text (empty on
-success in the tagged [implementation](https://github.com/openai/codex/blob/rust-v0.153.4/codex-rs/core/src/tools/handlers/multi_agents_v2/message_tool.rs)).
+success in the [tagged implementation](https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/core/src/tools/handlers/multi_agents_v2/message_tool.rs)).
 Existing `update_plan` schemas remain in `codex-tasks`.
 
 ### Core Codex and desktop app tools
@@ -297,11 +303,14 @@ session contracts behind these schemas. Both modules are also exported from the
 root and `agent-hook-schemas/codex`.
 
 Core coverage includes `exec_command`, `write_stdin`, `apply_patch`, `view_image`,
-`exec`, `wait`, goal management, both question tools, MCP resource helpers,
+`exec`, `wait`, goal management, both question tools, `send_message_to_user_async`, MCP resource helpers,
 plugin installation requests, `clock.curr_time`, `clock.sleep`,
 `image_gen.imagegen`, and `web.run`.
-App coverage includes all 51 exposed desktop tools for tasks, Pages, Spaces,
-sharing, sidebar organization, automations, usage, voice, and workspace utilities.
+The September 29 desktop host exposed 51 tools and the December 6 host exposed 54.
+They share 31 names. `CodexAppToolNameSchema` and its dispatchers cover all 74
+names. Use `CodexAppSeptember2026ToolNameSchema` or `CodexAppDecember2026ToolNameSchema`
+to check one snapshot. The December additions include worktrees, attachments,
+artifacts, and `update_up_next`. Availability depends on the installed host.
 Individual connectors and browser automation plugins have separate contracts.
 
 ```ts
@@ -358,37 +367,42 @@ only those fully specified variants are acceptable.
 
 ### Google Antigravity built-in tool schemas
 
-Google Antigravity natively provides 14 core built-in tools (excluding generic MCP gateway tools).
-The library exports Zod schemas, TypeScript types, and single-call parse helpers for all 14 tools
-via `agent-hook-schemas/antigravity` (and the root barrel):
+The Antigravity and root package entries export argument schemas and parse helpers
+for all 16 tools in Google's reference. An empty response column means the
+reference does not specify a per-tool result shape. [Supported tools](https://antigravity.google/docs/hooks/#supported-tools)
 
 | Tool | Argument Schema & Type | Output / Response Schema |
 |---|---|---|
 | `run_command` | `AntigravityRunCommandToolInputSchema` (`AntigravityRunCommandArgsSchema`) | `AntigravityRunCommandToolResponseSchema` |
-| `view_file` | `AntigravityViewFileToolInputSchema` (`AntigravityViewFileArgsSchema`) | `AntigravityViewFileToolResponseSchema` |
-| `replace_file_content` | `AntigravityReplaceFileContentToolInputSchema` | `AntigravityReplaceFileContentToolResponseSchema` |
-| `write_to_file` | `AntigravityWriteToFileToolInputSchema` (supports `ArtifactMetadata`) | `AntigravityWriteToFileToolResponseSchema` |
+| `read_file` | `AntigravityReadFileToolInputSchema` | — |
+| `write_file` | `AntigravityWriteFileToolInputSchema` | — |
+| `edit_file` | `AntigravityEditFileToolInputSchema` | — |
+| `call_mcp_tool` | `AntigravityCallMcpToolInputSchema` | — |
+| `list_resources` | `AntigravityListResourcesToolInputSchema` | — |
+| `read_resource` | `AntigravityReadResourceToolInputSchema` | — |
 | `manage_task` | `AntigravityManageTaskToolInputSchema` (`list`, `kill`, `status`, `send_input`) | `AntigravityManageTaskToolResponseSchema` |
 | `schedule` | `AntigravityScheduleToolInputSchema` (one-shot timers or recurring cron) | `AntigravityScheduleToolResponseSchema` |
 | `send_message` | `AntigravitySendMessageToolInputSchema` | `AntigravitySendMessageToolResponseSchema` |
 | `invoke_subagent` | `AntigravityInvokeSubagentToolInputSchema` (`Subagents` array) | `AntigravityInvokeSubagentToolResponseSchema` |
 | `define_subagent` | `AntigravityDefineSubagentToolInputSchema` | `AntigravityDefineSubagentToolResponseSchema` |
 | `manage_subagents` | `AntigravityManageSubagentsToolInputSchema` (`list`, `kill`, `kill_all`) | `AntigravityManageSubagentsToolResponseSchema` |
-| `read_url_content` | `AntigravityReadUrlContentToolInputSchema` | `AntigravityReadUrlContentToolResponseSchema` |
 | `search_web` | `AntigravitySearchWebToolInputSchema` | `AntigravitySearchWebToolResponseSchema` |
 | `generate_image` | `AntigravityGenerateImageToolInputSchema` | `AntigravityGenerateImageToolResponseSchema` |
 | `ask_question` | `AntigravityAskQuestionToolInputSchema` | `AntigravityAskQuestionToolResponseSchema` |
 
-Use `ParseAntigravityToolCall` to parse hook stdin tool calls with type narrowing on `name`:
+The dispatcher and named parsers also accept older captures containing
+`view_file`, `replace_file_content`, `write_to_file` or `read_url_content`.
+`AntigravityLegacyToolNameSchema` identifies those names. Use
+`ParseAntigravityToolCall` to narrow a hook's tool arguments by `name`.
 
 ```ts
 import { ParseAntigravityToolCall } from "agent-hook-schemas/antigravity";
 
 const call = ParseAntigravityToolCall({
+  id: "call-1",
   name: "run_command",
   args: {
     CommandLine: "bun test",
-    Cwd: "/workspace",
     WaitMsBeforeAsync: 5000,
     toolAction: "Running test suite",
     toolSummary: "Run tests",
@@ -402,7 +416,7 @@ if (call.success && call.data.name === "run_command") {
 
 Or validate arguments directly with `ParseAntigravityToolArgs(toolName, args)` or individual helpers like `ParseAntigravityRunCommandArgs(args)`.
 
-### Hook configuration
+## Hook configuration
 
 Cursor now validates configuration and stdout as well as stdin:
 
@@ -418,10 +432,11 @@ const result = ParseCursorHookOutput("postToolUse", {
 });
 ```
 
-`CursorCloudHooksFileSchema` checks command-only configuration. Event availability is
-separate: hosted cloud agents omit session, MCP-specific, Tab and workspace hooks;
-self-hosted workers also support session start/end. Cursor matcher schemas follow the
-reference's string examples; no object matcher format is defined there.
+`CursorHooksFileSchema` requires `version: 1` and supports all 21 desktop events.
+`CursorCloudHooksFileSchema` validates the hosted cloud subset.
+`CursorSelfHostedHooksFileSchema` also accepts session start/end and the two
+MCP-specific events. Both cloud schemas require command handlers and exclude
+Tab and workspace hooks. Matchers are regex strings. [Agents Window hook availability](https://docs.grok.com/build/agents-window/hooks#cloud-agent-support)
 
 Copilot's `parseCopilotHooksDirectoryFile` and `mergeCopilotHooksDirectoryFiles` retain
 valid siblings and return diagnostics for invalid items. Existing `CopilotHooksFileSchema`,
@@ -430,8 +445,11 @@ settings schemas and `mergeCopilotHooksFiles` remain strict validators. Use
 `copilotHttpHookUrlAllowed(url, allowLocalhost)` to check runtime transport policy.
 The latter does not replace event-specific HTTPS validation or cloud firewall rules.
 
-Claude and Codex support `mcp_tool` handlers. Claude adds model-switch inputs and outputs;
-Codex adds the advisory `Interrupt` event. Supply the event to timeout helpers for lifecycle
+Claude command, HTTP and MCP handlers and Codex command and MCP handlers preserve
+`onFailure: "continue" | "block"`. For Claude, merge ordinary settings with
+`mergeClaudeHooksFiles`. Pass each plugin or skill configuration separately in
+the resolver's `scopedConfigs` argument to retain independently scoped copies.
+Supply the event to timeout helpers for lifecycle
 defaults. Claude represents `async: true` command timeouts as `Infinity`; `asyncRewake`
 still enforces timeouts. For `SessionEnd`, compute the shared budget with
 `effectiveClaudeSessionEndBudgetSec(settingsHandlers)` and pass it as the timeout helper's
@@ -452,16 +470,16 @@ References: [Claude](https://code.claude.com/docs/en/hooks),
 
 | | Claude Code | Codex | Copilot | Gemini CLI | Cursor | Google Antigravity |
 |---|---|---|---|---|---|---|
-| **Events** | 33 events | 12 events | 14 events; `userPromptTransformed` has only a documented camelCase name | 11 events | 21 events | 5 events (`PreToolUse`, `PostToolUse`, `PreInvocation`, `PostInvocation`, `Stop`) |
+| **Registered events** | 34 CLI (35 SDK) | 14 | 14 native families, 13 PascalCase aliases | 11 | 21 | 6 |
 | **Stdin style** | Loose (`.loose()`) | Loose (`.loose()`) | Loose; camelCase or `hook_event_name` | Loose (`.loose()`) | Loose (`.loose()`) | Loose (`.loose()`, camelCase) |
-| **Handler types** | command, http, mcp_tool, prompt, agent | command, mcp_tool | command (shell or exec), http, prompt | command only | command, prompt (cloud: command only) | command only |
-| **Matcher** | Exact names/lists or regex; event-aware | Regex on subject and tool aliases | Anchored regex; PascalCase PreToolUse also supports Claude aliases/wildcards | Regex (tool) / exact (lifecycle) | String matcher in config | Regex on tool name (tool events) / flat array (invocation/stop) |
+| **Handler types** | command, http, mcp_tool, prompt, agent, depending on event | command, mcp_tool. The loader also accepts and skips prompt and agent | command (shell or exec), http, prompt | command | command, prompt (cloud supports command) | command |
+| **Matcher** | Event-specific names, lists or regex, including shell Monitor aliases | Regex on subject and tool aliases | Anchored regex. PascalCase PreToolUse also accepts Claude aliases and wildcards | Trimmed regex for tools with literal fallback, exact for lifecycle subjects, unfiltered without context | Regex string | Full tool-name regex for tool events. Other events take a flat handler list |
 | **`if` guard** | `Tool(glob)` on tool input | `Bash(glob)` only | No | No | No | No |
 | **Config merge** | Yes (`disableAllHooks` resets) | Yes (concatenate) | Yes (concatenate; disabled file skipped) | Yes (concatenate) | No | Yes (named hook specs merge, handler arrays concatenate) |
 | **Stdout strictness** | Broad output loose; selected event outputs strict | Captured wires strict; reference-derived events loose | Strict event-specific outputs | Loose | Strict event-specific outputs | Loose |
-| **Permission modes** | 6 (`default`, `acceptEdits`, `plan`, `auto`, `dontAsk`, `bypassPermissions`) | 5 (no `auto`) | N/A | N/A | N/A | N/A (`PreToolUse` decisions: `allow`, `deny`, `ask`, `force_ask`, `deny_unless_prior_grant`) |
-| **Settings schema** | Full (`ClaudeSettingsSchema`) | Hooks only (`CodexHooksFileSchema`) | Hooks file + settings fragment | Minimal (`GeminiSettingsSchema`) | Hooks file (`CursorHooksFileSchema`) | Hooks file (`AntigravityHooksFileSchema`) |
-| **Permission rules** | `allow`/`deny` arrays with `Tool(glob)` syntax | No | `permissionRequest` hook output | No | No | `permissionOverrides` on `PreToolUse` stdout |
+| **Permission modes** | 6 (`default`, `acceptEdits`, `plan`, `auto`, `dontAsk`, `bypassPermissions`) | 5 | — | — | — | See PreToolUse decisions below |
+| **Settings schema** | `ClaudeSettingsSchema` | `CodexHooksFileSchema` | Hooks file and settings fragment | `GeminiSettingsSchema` includes `hooks` and `hooksConfig` | Desktop, hosted and self-hosted hooks files | `AntigravityHooksFileSchema` |
+| **Permission rules** | `allow`, `ask`, and `deny` arrays with `Tool(glob)` syntax | — | `permissionRequest` hook output | — | — | `permissionOverrides` on `PreToolUse` stdout |
 | **Default timeout** | Event/type-aware: usually 600s; prompt 30s, agent 60s | Usually 600s; SessionEnd/Interrupt 1s, max 3s | 30s (`timeoutSec` takes precedence over `timeout`) | 60,000ms | Platform default; config uses seconds | 30s (`timeout` in seconds) |
 
 ### Event Name Comparison
@@ -470,7 +488,7 @@ Events across platforms that serve equivalent purposes but use different names o
 
 | Concept | Claude Code | Codex | Copilot | Gemini CLI | Cursor | Google Antigravity |
 |---|---|---|---|---|---|---|
-| **Session start** | `SessionStart` | `SessionStart` | `sessionStart` / `SessionStart` | `SessionStart` | `sessionStart` | — |
+| **Session start** | `SessionStart` | `SessionStart` | `sessionStart` / `SessionStart` | `SessionStart` | `sessionStart` | `SessionStart` |
 | **Session end** | `SessionEnd` | `SessionEnd` | `sessionEnd` / `SessionEnd` | `SessionEnd` | `sessionEnd` | — |
 | **User prompt** | `UserPromptSubmit` | `UserPromptSubmit` | `userPromptSubmitted` / `UserPromptSubmit` | — | `beforeSubmitPrompt` | — |
 | **Before tool** | `PreToolUse` | `PreToolUse` | `preToolUse` / `PreToolUse` | `BeforeTool` | `preToolUse` | `PreToolUse` |
@@ -485,9 +503,10 @@ Events across platforms that serve equivalent purposes but use different names o
 | **Before agent turn** | — | — | — | `BeforeAgent` | — | — |
 | **After agent turn** | — | — | — | `AfterAgent` | `afterAgentResponse` (message completion) | — |
 | **Before shell** | — | — | — | — | `beforeShellExecution` | — |
+| **Before a skill shell command** | `PreSkillShellCommand` | — | — | — | — | — |
 | **After shell** | — | — | — | — | `afterShellExecution` | — |
-| **Before model** | — | — | — | `BeforeModel` | — | `PreInvocation` |
-| **After model** | — | — | — | `AfterModel` | — | `PostInvocation` |
+| **Before model** | — | `PreModelRequest` | — | `BeforeModel` | — | `PreInvocation` |
+| **After model** | — | `PostModelRequest` | — | `AfterModel` | — | `PostInvocation` |
 | **Tool selection** | — | — | — | `BeforeToolSelection` | — | — |
 | **Notification** | `Notification` | — | `notification` / `Notification` | `Notification` | — | — |
 | **Compaction** | `PreCompact` / `PostCompact` | `PreCompact` / `PostCompact` | `preCompact` / `PreCompact` | `PreCompress` | `preCompact` | — |
@@ -501,7 +520,7 @@ Events across platforms that serve equivalent purposes but use different names o
 | **Teammate** | `TeammateIdle` | — | — | — | — | — |
 | **CWD change** | `CwdChanged` | — | — | — | — | — |
 | **Model switch** | `PreModelSwitch` / `PostModelSwitch` | — | — | — | — | — |
-| **Interruption** | — | `Interrupt` | — | — | — | — |
+| **Interruption** | `Interrupt` (Agent SDK only) | `Interrupt` | — | — | — | — |
 | **Workspace open** | — | — | — | — | `workspaceOpen` | — |
 
 ### Integration Module Comparison
@@ -532,27 +551,30 @@ Fields available on hook stdin payloads across platforms:
 | `conversationId` | — | — | — | — | — | `string` |
 | `transcript_path` | `string` | `string \| null` | VS-compatible format | `string` | `string \| null` | — |
 | `transcriptPath` | — | — | camelCase stop/subagent/compact | — | — | `string` |
-| `cwd` | Yes | Yes | Yes | Yes | Yes (some events) | — |
+| `cwd` | Yes | Yes | Yes | Yes | Yes (some events) | Yes |
+| `lastUserInput` | — | — | — | — | — | `string` |
 | `workspacePaths` | — | — | — | — | — | `string[]` |
 | `artifactDirectoryPath` | — | — | — | — | — | `string` |
 | `model` | Yes (SessionStart) | Yes | — | — | Yes | — |
 | `modelName` | — | — | — | — | — | `string` |
 | `permission_mode` | Yes | Yes | — | — | — | — |
-| `hook_event_name` | PascalCase | PascalCase | VS-compatible format | PascalCase | camelCase | — (protocol event) |
+| `hook_event_name` | PascalCase | PascalCase | VS-compatible format | PascalCase | camelCase | — |
+| `hookEventName` | — | — | — | — | — | PascalCase |
 | `tool_name` | Yes (tool events) | Yes (tool events) | VS-compatible format | Yes (`BeforeTool`/`AfterTool`) | Yes (tool events) | — (via `toolCall.name`) |
 | `toolName` | — | — | camelCase tool events | — | — | — |
-| `toolCall` | — | — | — | — | — | `{ name, args }` |
+| `toolCall` | — | — | — | — | — | `{ name, args?, id? }` |
 | `stepIdx` | — | — | — | — | — | `number` (tool events) |
-| `tool_input` | `Record<string, unknown>` | Typed per tool | VS-compatible format | `Record<string, unknown>` | `Record<string, unknown>` | — (via `toolCall.args`) |
+| `tool_input` | Object | Tool-defined JSON | VS-compatible format | Tool-defined object | Object | Via `toolCall.args` |
 | `toolArgs` | — | — | camelCase tool events | — | — | — |
-| `tool_response` | Yes (PostToolUse) | Yes (PostToolUse) | — | Yes (`AfterTool`) | — | — |
+| `tool_response` | PostToolUse result or managed failure string | Yes (PostToolUse) | — | Yes (`AfterTool`) | — | — |
 | `tool_output` | — | — | — | — | `string \| object` (postToolUse) | — |
 | `model_id` / `model_params` | — | — | — | — | Typed model ID and parameter list | — |
 | `toolResult` / `tool_result` | — | — | success result shape | — | — | — |
-| `stop_hook_active` | Yes (Stop) | Yes (Stop) | — | Yes (`AfterAgent`) | — | — |
+| `stop_hook_active` | Yes (Stop) | Yes (Stop) | Root stop retry | Yes (`AfterAgent`) | — | — |
 | `timestamp` | — | — | number (camel) / string (VS) | Yes | — | — |
 | `turn_id` | — | Yes | — | — | — | — |
-| `agent_id`/`agent_type` | Yes | — | — | — | — | — |
+| `agent_id` / `agent_type` | Yes | Tool, prompt, compaction and agent events | VS-compatible subagent provenance | — | — | — |
+| `agentId` / `agentType` / `parentAgentId` | — | — | Native subagent provenance | — | — | — |
 | `conversation_id` | — | — | — | — | Yes | — |
 | `generation_id` | — | — | — | — | Yes | — |
 | `cursor_version` | — | — | — | — | Yes | — |
@@ -569,12 +591,12 @@ How hook scripts communicate results back to the platform:
 | Field | Claude | Codex | Copilot | Gemini | Cursor | Google Antigravity |
 |---|---|---|---|---|---|---|
 | `continue` | Optional | Default `true` | — | Optional | beforeSubmitPrompt; sessionStart parses | — |
-| `decision` | `"block"` | `"approve" \| "block"` (PreToolUse), `"block"` (others) | `"block" \| "allow"` (agent stops) | `"allow" \| "deny" \| "block"` | — | `"allow" \| "deny" \| "ask" \| "force_ask" \| "deny_unless_prior_grant"` (PreToolUse), `"continue"` (Stop) |
-| `reason` | Optional string | `string \| null` | Required for stop `block` | Optional string | — | Optional string (PreToolUse, Stop) |
+| `decision` | `block`, legacy PreToolUse `approve` | PreToolUse `approve` or `block`, other blocking events `block` | `block` or `allow` on agent stops | `allow`, `deny`, `block`, `ask` | — | Required on PreToolUse (`allow`, `auto_approve`, `deny`, `ask`, `force_ask`, `deny_unless_prior_grant`). Stop accepts `continue` |
+| `reason` | Optional string | `string \| null` | Required for stop `block` | Required feedback on tool or agent denial | — | Optional string (PreToolUse, Stop) |
 | `permissionOverrides` | — | — | — | — | — | `string[]` (PreToolUse) |
 | `overwrite` | — | — | — | — | — | `JsonObject` (PreToolUse tool args replacement) |
-| `injectSteps` | — | — | — | — | — | Array of `{ toolCall?, userMessage?, ephemeralMessage? }` (Pre/PostInvocation) |
-| `terminationBehavior` | — | — | — | — | — | `"force_continue" \| "terminate" \| ""` (PostInvocation) |
+| `injectSteps` | — | — | — | — | — | Tool calls, user, ephemeral, system or error messages on SessionStart and Pre/PostInvocation |
+| `terminationBehavior` | — | — | — | — | — | `""` or `terminate` on Pre/PostInvocation. PostInvocation also accepts `force_continue` |
 | `hookSpecificOutput` | Discriminated on `hookEventName` | Strict wire schemas per event | — | Shared + Gemini extension | — | — |
 | `systemMessage` | Optional | `string \| null` | — | Optional | — | — |
 | `suppressOutput` | Optional | Default `false` | — | Optional | — | — |
@@ -583,8 +605,9 @@ How hook scripts communicate results back to the platform:
 | `permissionDecisionReason` | via `hookSpecificOutput` | via `hookSpecificOutput` | Required for `deny` | — | — | via `reason` |
 | `modifiedArgs` | — | — | Optional tool arg replacement | — | — | — |
 | `modifiedResult` | — | — | Optional successful post-tool result replacement | — | — | — |
+| `modifiedResponse` | — | — | SubagentStop response delivered to the parent | — | — | — |
 | `permission` / `updated_input` | — | — | — | — | Event-specific permission decision / tool input replacement | — |
-| `additional_context` / `updated_mcp_tool_output` | — | — | — | — | Post-tool context / MCP output replacement | — |
+| `additional_context` / `updated_mcp_tool_output` | — | — | — | — | Context on success or failure. MCP output replacement on success | — |
 | `followup_message` / `pluginPaths` | — | — | — | — | Stop follow-up / workspace plugin directories | — |
 | `behavior` | — | — | `allow \| deny` (`permissionRequest`) | — | — | — |
 | `additionalContext` | Top-level or event-specific | via `hookSpecificOutput` | Session/notification/subagent/failure/post-tool | via `hookSpecificOutput` | — | — |

@@ -417,7 +417,8 @@ export type CodexHookEventInput = z.infer<typeof CodexHookEventInputSchema>;
  * - `timeout`: timeout in seconds (default 600s)
  * - `async`: boolean flag to run handler in the background without blocking
  * - `statusMessage`: optional message displayed while the handler runs
- * - `additionalContextLimit`: maximum character count of hook stdout context injected (non-negative integer)
+ * - `onFailure`: continue or block when the handler fails on an event that can block
+ * - `additionalContextLimit`: approximate token threshold for spilling context to disk (0 disables spilling)
  *
  * Compatibility / Library extension fields:
  * - `timeoutSec`: @deprecated legacy compatibility alias for `timeout`

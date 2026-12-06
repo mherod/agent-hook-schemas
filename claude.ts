@@ -441,9 +441,9 @@ export type HookInputBase = z.infer<typeof HookInputBaseSchema>;
  * Claude Code hook stdin: {@link HookInputBaseSchema} + `hook_event_name` + `fields`.
  * Unknown keys are allowed (`.loose()`). Tool- and task-shaped events use explicit `.extend()` chains.
  */
-function hookStdinLoose<const N extends HookEventName>(
+function hookStdinLoose<const N extends HookEventName, const Fields extends z.ZodRawShape>(
   hookEventName: N,
-  fields: z.ZodRawShape,
+  fields: Fields,
 ) {
   return HookInputBaseSchema.extend({ hook_event_name: z.literal(hookEventName) })
     .extend(fields)
@@ -812,7 +812,7 @@ export type ElicitationResultInput = z.infer<typeof ElicitationResultInputSchema
 
 /**
  * Fallback catch-all schema for unknown Claude hook events (forward compatibility).
- * Accepts only hook_event_name values that aren't in the known HookEventNameSchema enum.
+ * Accepts only hook_event_name values outside the CLI and SDK event sets.
  * This prevents known events with validation failures from being accepted via fallback.
  */
 const UnknownHookEventInputSchema = HookInputBaseSchema.extend({
@@ -1185,12 +1185,12 @@ export const ClaudeSettingsHooksSchema = z.object({
 export type ClaudeSettingsHooks = z.infer<typeof ClaudeSettingsHooksSchema>;
 
 // ---------------------------------------------------------------------------
-// Settings: permission rules (allow / deny lists in settings.json)
+// Settings: permission rules and default mode
 // ---------------------------------------------------------------------------
 
 /**
- * Individual permission rule string as it appears in `permissions.allow` or
- * `permissions.deny` arrays. Same `Tool(glob)` syntax as hook handler `if`.
+ * Individual permission rule in the `allow`, `ask`, or `deny` lists.
+ * Shares the `Tool(glob)` syntax with the hook handler `if` field.
  *
  * Examples: `"Bash(git *)"`, `"Edit"`, `"WebFetch(domain:*.example.com)"`.
  */

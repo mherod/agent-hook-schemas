@@ -41,15 +41,15 @@ This is a Zod v4 schema library for AI coding assistant hook stdin/stdout JSON a
 
 ### Module layout (public entries are listed in `package.json` exports and `tsup.config.ts`)
 
-- `antigravity.ts` — Google Antigravity `hooks.json` config, stdin/stdout schemas (5 events, camelCase), `ParseAntigravityHookInput()`, tool re-exports
-- `antigravity-tool-schemas.ts` — 14 native built-in Antigravity tool schemas, input/response types, `AntigravityTypedToolCallSchema`, and `ParseAntigravityToolArgs`
+- `antigravity.ts` — Google Antigravity `hooks.json` config, stdin/stdout schemas (6 events, camelCase payload fields), `ParseAntigravityHookInput()`, tool re-exports
+- `antigravity-tool-schemas.ts` — 16 current Antigravity tools and 4 legacy capture names, input/response types, `AntigravityTypedToolCallSchema`, and `ParseAntigravityToolArgs`
 - `antigravity-hooks-integration.ts` — `mergeAntigravityHooksFiles()`, `resolveMatchingAntigravityHandlers()`, matcher/timeout helpers
-- `claude.ts` — Claude Code event schemas (33 events), tool input/response schemas, settings schema, `ParseHookInput()` discriminated union parser, stdout schemas
+- `claude.ts` — Claude Code event schemas (34 CLI registrations and 35 SDK callbacks), tool input/response schemas, settings schema, `ParseHookInput()` discriminated union parser, stdout schemas
 - `claude-hooks-integration.ts` — `mergeClaudeHooksFiles()`, `resolveMatchingClaudeHandlers()`, matcher/`if` guard evaluation
 - `claude-tasks.ts` — Claude Code task management tool input/response schemas (TaskCreate, TaskUpdate, TaskGet, TaskList, TaskOutput, TaskStop)
 - `claude-agents.ts` — Claude Agent/Task, ListAgents and SendMessage decoded input schemas; unknown messaging protocols and outputs are not modeled
 - `codex.ts` — Public compatibility barrel for Codex schemas and integration helpers
-- `codex-schemas.ts` — Internal Codex event schemas (12 events), captured strict stdout and reference-derived loose stdout, command/MCP handlers and stdin parser
+- `codex-schemas.ts` — Internal Codex event schemas (14 events), event-specific stdout, command/MCP handlers, skipped compatibility entries, and stdin parser
 - `codex-tasks.ts` — Codex `update_plan` argument, function-call envelope, and output schemas
 - `codex-agents.ts` — source-derived collaboration V1/V2 decoded input and response schemas; keep version-specific names and wait semantics separate
 - `codex-hooks-integration.ts` — Codex integration helpers with `if` guard support
@@ -85,7 +85,7 @@ This is a Zod v4 schema library for AI coding assistant hook stdin/stdout JSON a
   }).loose();
   ```
 - **Per-platform Parse functions**: Each platform exports a top-level `Parse*HookInput()` that returns `z.SafeParseReturnType` — one-call parsing of unknown stdin JSON.
-- **Antigravity tool schemas**: `antigravity-tool-schemas.ts` models 14 native built-in tools (`view_file`, `replace_file_content`, `write_to_file`, `run_command`, `read_url_content`, `search_web`, `manage_task`, `schedule`, `generate_image`, `ask_question`, `invoke_subagent`, `define_subagent`, `manage_subagents`, `send_message`), plus MCP tools (`call_mcp_tool`, `list_resources`, `read_resource`). Inputs use `.loose()`. Dual exports provide both `*ToolInputSchema` and `*ArgsSchema` aliases. `ParseAntigravityToolArgs` dispatches typed parsing and requires 100% test branch coverage to satisfy `scripts/check-coverage.ts`.
+- **Antigravity tool schemas**: `AntigravityBuiltinToolNameSchema` lists the 16 documented tools, including `read_file`, `write_file`, `edit_file` and the three MCP tools. The typed dispatchers also accept four older capture names listed in `AntigravityLegacyToolNameSchema`. Inputs use `.loose()`. Dual exports provide both `*ToolInputSchema` and `*ArgsSchema` aliases. Exercise the argument and full-call dispatchers when adding a tool.
 - **All fields optional on input base schemas**: `HookInputBaseSchema` and `CodexHookInputBaseSchema` have all fields optional for resilient parsing of partial payloads.
 - **Lazy evaluation in integration modules** (Issues #4, #13): Never access `SomeSchema.options` at module level in `*-hooks-integration.ts` files. tsup/esbuild chunk splitting causes the schema chunk to be uninitialized when the integration module runs, yielding `undefined`. Always access `.options` inside the function body:
   ```ts
@@ -118,9 +118,9 @@ This is a Zod v4 schema library for AI coding assistant hook stdin/stdout JSON a
 - `CodexNullableStringSchema` in `codex.ts` is retained as a compatibility alias.
 
 **Intentional platform differences (NOT consolidated):**
-- **Input base schemas** differ significantly: Cursor has rich metadata (generation_id, workspace_roots), Codex is minimal, Gemini adds timestamp, Antigravity uses camelCase protojson keys.
-- **Decision enums** vary: Claude uses `["allow", "deny", "ask", "defer"]`; Codex uses `["allow", "deny", "ask"]` for permissions and `["block"]` for blocks; Gemini uses `["allow", "deny", "block", "ask"]`; Antigravity PreToolUse uses `["allow", "deny", "ask", "force_ask", "deny_unless_prior_grant"]`.
-- **Tool input types** vary: Claude/Cursor/Gemini use `JsonObjectSchema`, Codex PreToolUse uses `z.string()` for bash command, Antigravity uses `args` object.
+- **Input base schemas** differ across agents. Cursor provides generation and workspace metadata, Codex has event-specific model and agent metadata, Gemini adds a timestamp, and Antigravity uses camelCase protojson keys.
+- **Decision enums** vary by event. Claude PreToolUse accepts `allow`, `deny`, `ask`, and `defer`. Codex uses `allow`, `deny`, and `ask` for tool permissions. Gemini has `allow`, `deny`, `block`, and `ask`. Antigravity PreToolUse requires one of `allow`, `auto_approve`, `deny`, `ask`, `force_ask`, or `deny_unless_prior_grant`.
+- **Tool inputs** are objects on Claude, Cursor, and Gemini. Codex accepts tool-defined JSON. Antigravity uses an `args` object inside `toolCall`.
 - **Event naming conventions** differ: Claude/Codex use PascalCase (`SessionStart`, `PreToolUse`), Cursor uses camelCase (`sessionStart`, `preToolUse`), Gemini uses PascalCase (`BeforeTool`, `AfterTool`), Antigravity uses PascalCase (`PreToolUse`, `PreInvocation`).
 
 ## Bun Runtime

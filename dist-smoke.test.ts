@@ -84,6 +84,34 @@ describe("dist bundle smoke test", () => {
     expect(copilot.ParseCopilotHookOutput(replacement)).toEqual({ success: true, data: replacement });
   });
 
+  test("December hook contracts work through the published entries for all six agents", async () => {
+    const [root, claude, codex, copilot, cursor, gemini, antigravity] = await Promise.all([
+      import("agent-hook-schemas"), import("agent-hook-schemas/claude"), import("agent-hook-schemas/codex"),
+      import("agent-hook-schemas/copilot"), import("agent-hook-schemas/cursor"),
+      import("agent-hook-schemas/gemini"), import("agent-hook-schemas/antigravity"),
+    ]);
+    const command = { type: "command", command: "check", onFailure: "block" } as const;
+    const file = { hooks: { PreToolUse: [{ hooks: [command] }] } };
+    for (const merge of [root.mergeClaudeHooksFiles, root.mergeCodexHooksFiles]) {
+      const parsed = merge([file]);
+      expect(parsed.ok && parsed.config.PreToolUse?.[0]?.hooks).toEqual([command]);
+    }
+    expect(claude.HookEventNameSchema.parse("PreSkillShellCommand")).toBe("PreSkillShellCommand");
+    expect(claude.ClaudeSdkHookEventNameSchema.parse("Interrupt")).toBe("Interrupt");
+    for (const event of ["PreModelRequest", "PostModelRequest"] as const) {
+      expect(codex.CodexHooksFileSchema.parse({ hooks: { [event]: [{ hooks: [command] }] } }).hooks[event])
+        .toEqual([{ hooks: [command] }]);
+    }
+    expect(copilot.ParseCopilotHookOutput({ modifiedResponse: "Reviewed" }).data).toEqual({ modifiedResponse: "Reviewed" });
+    const recovery = { additional_context: "Retry after rebuilding" };
+    expect(cursor.ParseCursorHookOutput("postToolUseFailure", recovery).data).toEqual(recovery);
+    expect(gemini.ParseGeminiHookOutput("BeforeTool", { decision: "deny" }).success).toBe(false);
+    expect(gemini.ParseGeminiHookOutput("BeforeModel", { decision: "deny" }).success).toBe(true);
+    const welcome = { injectSteps: [{ userMessage: "Ready" }] };
+    expect(antigravity.ParseAntigravityHookOutput("SessionStart", welcome).data).toEqual(welcome);
+    expect(antigravity.ParseAntigravityToolArgs("read_file", { Path: 7 }).success).toBe(false);
+  });
+
   test("CodexHookEventNameSchema.options is non-empty at bundle load", async () => {
     const { CodexHookEventNameSchema } = await import("./dist/codex.js");
     expect(CodexHookEventNameSchema.options.length).toBeGreaterThan(0);
