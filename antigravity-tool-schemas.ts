@@ -11,26 +11,31 @@ import {
 // ---------------------------------------------------------------------------
 
 /**
- * Built-in tool names native to the Google Antigravity platform.
- * Excludes MCP server tools accessed via `call_mcp_tool`, `list_resources`, or `read_resource`.
+ * Current built-in tool names in the Antigravity hook reference, including MCP dispatch.
  */
 export const AntigravityBuiltinToolNameSchema = z.enum([
   "run_command",
-  "view_file",
-  "replace_file_content",
-  "write_to_file",
+  "read_file",
+  "write_file",
+  "edit_file",
+  "call_mcp_tool",
+  "list_resources",
+  "read_resource",
   "manage_task",
   "schedule",
   "send_message",
   "invoke_subagent",
   "define_subagent",
   "manage_subagents",
-  "read_url_content",
   "search_web",
   "generate_image",
   "ask_question",
 ]);
 export type AntigravityBuiltinToolName = z.infer<typeof AntigravityBuiltinToolNameSchema>;
+
+/** Earlier file-tool names and the previously catalogued, currently unlisted URL reader. */
+export const AntigravityLegacyToolNameSchema = z.enum(["view_file", "replace_file_content", "write_to_file", "read_url_content"]);
+export type AntigravityLegacyToolName = z.infer<typeof AntigravityLegacyToolNameSchema>;
 
 /** Generic Antigravity tool name accepting built-in tools or custom/MCP strings. */
 export const AntigravityToolNameSchema = AntigravityBuiltinToolNameSchema.or(z.string());
@@ -61,11 +66,13 @@ export type AntigravityToolMeta = z.infer<typeof AntigravityToolMetaSchema>;
 export const AntigravityRunCommandToolInputSchema = z
   .object({
     CommandLine: z.string(),
-    Cwd: z.string(),
+    Cwd: OptionalStringField,
     WaitMsBeforeAsync: OptionalNumberField,
     RunPersistent: OptionalBooleanField,
     RequestedTerminalID: OptionalStringField,
     IsDaemon: OptionalBooleanField,
+    BypassSandbox: OptionalBooleanField,
+    NotificationTimeoutSeconds: OptionalNumberField,
     toolAction: OptionalStringField,
     toolSummary: OptionalStringField,
   })
@@ -182,6 +189,43 @@ export type AntigravityArtifactMetadata = z.infer<
   typeof AntigravityArtifactMetadataSchema
 >;
 
+export const AntigravityReadFileToolInputSchema = AntigravityToolMetaSchema.extend({
+  Path: z.string(), StartLine: OptionalNumberField, EndLine: OptionalNumberField, ByteOffset: OptionalNumberField,
+});
+
+const fileArtifactMetadata = AntigravityArtifactMetadataSchema.partial().optional();
+export const AntigravityWriteFileToolInputSchema = AntigravityToolMetaSchema.extend({
+  Path: z.string(), Content: z.string(), Overwrite: OptionalBooleanField, Append: OptionalBooleanField,
+  ArtifactMetadata: fileArtifactMetadata,
+});
+export const AntigravityEditFileToolInputSchema = AntigravityToolMetaSchema.extend({
+  Path: z.string(), Target: z.string(), Replacement: z.string(), ArtifactMetadata: fileArtifactMetadata,
+});
+export const AntigravityListResourcesToolInputSchema = AntigravityToolMetaSchema.extend({ ServerName: z.string() });
+export const AntigravityReadResourceToolInputSchema = AntigravityListResourcesToolInputSchema.extend({ Uri: z.string() });
+export const AntigravityCallMcpToolInputSchema = AntigravityListResourcesToolInputSchema.extend({
+  ToolName: z.string(), Arguments: JsonObjectSchema,
+});
+
+export type AntigravityReadFileToolInput = z.infer<typeof AntigravityReadFileToolInputSchema>;
+export const AntigravityReadFileArgsSchema = AntigravityReadFileToolInputSchema;
+export type AntigravityReadFileArgs = AntigravityReadFileToolInput;
+export type AntigravityWriteFileToolInput = z.infer<typeof AntigravityWriteFileToolInputSchema>;
+export const AntigravityWriteFileArgsSchema = AntigravityWriteFileToolInputSchema;
+export type AntigravityWriteFileArgs = AntigravityWriteFileToolInput;
+export type AntigravityEditFileToolInput = z.infer<typeof AntigravityEditFileToolInputSchema>;
+export const AntigravityEditFileArgsSchema = AntigravityEditFileToolInputSchema;
+export type AntigravityEditFileArgs = AntigravityEditFileToolInput;
+export type AntigravityCallMcpToolInput = z.infer<typeof AntigravityCallMcpToolInputSchema>;
+export const AntigravityCallMcpToolArgsSchema = AntigravityCallMcpToolInputSchema;
+export type AntigravityCallMcpToolArgs = AntigravityCallMcpToolInput;
+export type AntigravityListResourcesToolInput = z.infer<typeof AntigravityListResourcesToolInputSchema>;
+export const AntigravityListResourcesArgsSchema = AntigravityListResourcesToolInputSchema;
+export type AntigravityListResourcesArgs = AntigravityListResourcesToolInput;
+export type AntigravityReadResourceToolInput = z.infer<typeof AntigravityReadResourceToolInputSchema>;
+export const AntigravityReadResourceArgsSchema = AntigravityReadResourceToolInputSchema;
+export type AntigravityReadResourceArgs = AntigravityReadResourceToolInput;
+
 /** Arguments for `write_to_file` tool execution. */
 export const AntigravityWriteToFileToolInputSchema = z
   .object({
@@ -283,6 +327,7 @@ export const AntigravityScheduleToolInputSchema = z
     TimerCondition: AntigravityTimerConditionSchema.optional(),
     MaxIterations: OptionalNumberField,
     IsDaemon: OptionalBooleanField,
+    ExactTiming: OptionalBooleanField,
     toolAction: OptionalStringField,
     toolSummary: OptionalStringField,
   })
@@ -677,68 +722,86 @@ export type AntigravityAskQuestionToolResponse = z.infer<
 // Discriminated Union & Parse Helpers
 // ---------------------------------------------------------------------------
 
-/**
- * Discriminated union of all 14 built-in Antigravity tool calls keyed on `name`.
- */
+/** Typed arguments for current tools and recorded legacy calls. */
+export const AntigravityToolInputSchemas = {
+  run_command: AntigravityRunCommandToolInputSchema,
+  read_file: AntigravityReadFileToolInputSchema,
+  write_file: AntigravityWriteFileToolInputSchema,
+  edit_file: AntigravityEditFileToolInputSchema,
+  manage_task: AntigravityManageTaskToolInputSchema,
+  schedule: AntigravityScheduleToolInputSchema,
+  call_mcp_tool: AntigravityCallMcpToolInputSchema,
+  list_resources: AntigravityListResourcesToolInputSchema,
+  read_resource: AntigravityReadResourceToolInputSchema,
+  send_message: AntigravitySendMessageToolInputSchema,
+  invoke_subagent: AntigravityInvokeSubagentToolInputSchema,
+  define_subagent: AntigravityDefineSubagentToolInputSchema,
+  manage_subagents: AntigravityManageSubagentsToolInputSchema,
+  search_web: AntigravitySearchWebToolInputSchema,
+  generate_image: AntigravityGenerateImageToolInputSchema,
+  ask_question: AntigravityAskQuestionToolInputSchema,
+  view_file: AntigravityViewFileToolInputSchema,
+  replace_file_content: AntigravityReplaceFileContentToolInputSchema,
+  write_to_file: AntigravityWriteToFileToolInputSchema,
+  read_url_content: AntigravityReadUrlContentToolInputSchema,
+} satisfies Record<AntigravityBuiltinToolName | AntigravityLegacyToolName, z.ZodType>;
+
+type AntigravityKnownToolName = keyof typeof AntigravityToolInputSchemas;
+export type AntigravityToolArgs<N extends AntigravityKnownToolName> = z.infer<(typeof AntigravityToolInputSchemas)[N]>;
+
+function antigravityTypedCall<N extends AntigravityKnownToolName>(name: N) {
+  const args: (typeof AntigravityToolInputSchemas)[N] = AntigravityToolInputSchemas[name];
+  return z.object({ name: z.literal(name), id: OptionalStringField, args: args.optional() }).loose();
+}
+
+/** Narrow a current or historical hook tool call by its name. */
 export const AntigravityTypedToolCallSchema = z.discriminatedUnion("name", [
-  z.object({
-    name: z.literal("run_command"),
-    args: AntigravityRunCommandToolInputSchema.optional(),
-  }),
-  z.object({
-    name: z.literal("view_file"),
-    args: AntigravityViewFileToolInputSchema.optional(),
-  }),
-  z.object({
-    name: z.literal("replace_file_content"),
-    args: AntigravityReplaceFileContentToolInputSchema.optional(),
-  }),
-  z.object({
-    name: z.literal("write_to_file"),
-    args: AntigravityWriteToFileToolInputSchema.optional(),
-  }),
-  z.object({
-    name: z.literal("manage_task"),
-    args: AntigravityManageTaskToolInputSchema.optional(),
-  }),
-  z.object({
-    name: z.literal("schedule"),
-    args: AntigravityScheduleToolInputSchema.optional(),
-  }),
-  z.object({
-    name: z.literal("send_message"),
-    args: AntigravitySendMessageToolInputSchema.optional(),
-  }),
-  z.object({
-    name: z.literal("invoke_subagent"),
-    args: AntigravityInvokeSubagentToolInputSchema.optional(),
-  }),
-  z.object({
-    name: z.literal("define_subagent"),
-    args: AntigravityDefineSubagentToolInputSchema.optional(),
-  }),
-  z.object({
-    name: z.literal("manage_subagents"),
-    args: AntigravityManageSubagentsToolInputSchema.optional(),
-  }),
-  z.object({
-    name: z.literal("read_url_content"),
-    args: AntigravityReadUrlContentToolInputSchema.optional(),
-  }),
-  z.object({
-    name: z.literal("search_web"),
-    args: AntigravitySearchWebToolInputSchema.optional(),
-  }),
-  z.object({
-    name: z.literal("generate_image"),
-    args: AntigravityGenerateImageToolInputSchema.optional(),
-  }),
-  z.object({
-    name: z.literal("ask_question"),
-    args: AntigravityAskQuestionToolInputSchema.optional(),
-  }),
+  antigravityTypedCall("run_command"),
+  antigravityTypedCall("read_file"),
+  antigravityTypedCall("write_file"),
+  antigravityTypedCall("edit_file"),
+  antigravityTypedCall("manage_task"),
+  antigravityTypedCall("schedule"),
+  antigravityTypedCall("call_mcp_tool"),
+  antigravityTypedCall("list_resources"),
+  antigravityTypedCall("read_resource"),
+  antigravityTypedCall("send_message"),
+  antigravityTypedCall("invoke_subagent"),
+  antigravityTypedCall("define_subagent"),
+  antigravityTypedCall("manage_subagents"),
+  antigravityTypedCall("search_web"),
+  antigravityTypedCall("generate_image"),
+  antigravityTypedCall("ask_question"),
+  antigravityTypedCall("view_file"),
+  antigravityTypedCall("replace_file_content"),
+  antigravityTypedCall("write_to_file"),
+  antigravityTypedCall("read_url_content"),
 ]);
 export type AntigravityTypedToolCall = z.infer<typeof AntigravityTypedToolCallSchema>;
+
+export function ParseAntigravityReadFileArgs(args: unknown) {
+  return AntigravityReadFileToolInputSchema.safeParse(args);
+}
+
+export function ParseAntigravityWriteFileArgs(args: unknown) {
+  return AntigravityWriteFileToolInputSchema.safeParse(args);
+}
+
+export function ParseAntigravityEditFileArgs(args: unknown) {
+  return AntigravityEditFileToolInputSchema.safeParse(args);
+}
+
+export function ParseAntigravityCallMcpToolArgs(args: unknown) {
+  return AntigravityCallMcpToolInputSchema.safeParse(args);
+}
+
+export function ParseAntigravityListResourcesArgs(args: unknown) {
+  return AntigravityListResourcesToolInputSchema.safeParse(args);
+}
+
+export function ParseAntigravityReadResourceArgs(args: unknown) {
+  return AntigravityReadResourceToolInputSchema.safeParse(args);
+}
 
 /** Parse `run_command` arguments. */
 export function ParseAntigravityRunCommandArgs(args: unknown) {
@@ -815,38 +878,12 @@ export function ParseAntigravityToolCall(toolCall: unknown) {
   return AntigravityTypedToolCallSchema.safeParse(toolCall);
 }
 
-/** Parse arbitrary tool arguments given an Antigravity tool name. */
+/** Parse arbitrary tool arguments, including third-party tools with their own JSON shape. */
+export function ParseAntigravityToolArgs<N extends AntigravityKnownToolName>(toolName: N, args: unknown): z.ZodSafeParseResult<AntigravityToolArgs<N>>;
+export function ParseAntigravityToolArgs(toolName: string, args: unknown): z.ZodSafeParseResult<Record<string, unknown>>;
 export function ParseAntigravityToolArgs(toolName: string, args: unknown) {
-  switch (toolName) {
-    case "run_command":
-      return AntigravityRunCommandToolInputSchema.safeParse(args);
-    case "view_file":
-      return AntigravityViewFileToolInputSchema.safeParse(args);
-    case "replace_file_content":
-      return AntigravityReplaceFileContentToolInputSchema.safeParse(args);
-    case "write_to_file":
-      return AntigravityWriteToFileToolInputSchema.safeParse(args);
-    case "manage_task":
-      return AntigravityManageTaskToolInputSchema.safeParse(args);
-    case "schedule":
-      return AntigravityScheduleToolInputSchema.safeParse(args);
-    case "send_message":
-      return AntigravitySendMessageToolInputSchema.safeParse(args);
-    case "invoke_subagent":
-      return AntigravityInvokeSubagentToolInputSchema.safeParse(args);
-    case "define_subagent":
-      return AntigravityDefineSubagentToolInputSchema.safeParse(args);
-    case "manage_subagents":
-      return AntigravityManageSubagentsToolInputSchema.safeParse(args);
-    case "read_url_content":
-      return AntigravityReadUrlContentToolInputSchema.safeParse(args);
-    case "search_web":
-      return AntigravitySearchWebToolInputSchema.safeParse(args);
-    case "generate_image":
-      return AntigravityGenerateImageToolInputSchema.safeParse(args);
-    case "ask_question":
-      return AntigravityAskQuestionToolInputSchema.safeParse(args);
-    default:
-      return JsonObjectSchema.safeParse(args);
-  }
+  const schema = Object.hasOwn(AntigravityToolInputSchemas, toolName)
+    ? AntigravityToolInputSchemas[toolName as AntigravityKnownToolName]
+    : JsonObjectSchema;
+  return schema.safeParse(args);
 }

@@ -106,8 +106,8 @@ describe("dist bundle smoke test", () => {
     const root = await import("agent-hook-schemas");
     const antigravity = await import("agent-hook-schemas/antigravity");
 
-    expect(antigravity.AntigravityBuiltinToolNameSchema.options).toHaveLength(14);
-    expect(root.AntigravityBuiltinToolNameSchema.options).toHaveLength(14);
+    expect(antigravity.AntigravityBuiltinToolNameSchema.options).toHaveLength(16);
+    expect(root.AntigravityBuiltinToolNameSchema.options).toHaveLength(16);
 
     const call = {
       name: "run_command" as const,

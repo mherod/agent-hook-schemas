@@ -5,6 +5,7 @@ import {
   AntigravityAskQuestionToolInputSchema,
   AntigravityAskQuestionToolResponseSchema,
   AntigravityBuiltinToolNameSchema,
+  AntigravityLegacyToolNameSchema,
   AntigravityDefineSubagentArgsSchema,
   AntigravityDefineSubagentToolInputSchema,
   AntigravityDefineSubagentToolResponseSchema,
@@ -72,20 +73,18 @@ import {
 } from "./antigravity.ts";
 
 describe("AntigravityBuiltinToolNameSchema", () => {
-  test("contains exactly the 14 native built-in tools", () => {
-    expect(AntigravityBuiltinToolNameSchema.options).toHaveLength(14);
+  test("contains the 16 tools in the current hook reference", () => {
+    expect(AntigravityBuiltinToolNameSchema.options).toHaveLength(16);
     const expected = [
       "run_command",
-      "view_file",
-      "replace_file_content",
-      "write_to_file",
+      "read_file", "write_file", "edit_file",
+      "call_mcp_tool", "list_resources", "read_resource",
       "manage_task",
       "schedule",
       "send_message",
       "invoke_subagent",
       "define_subagent",
       "manage_subagents",
-      "read_url_content",
       "search_web",
       "generate_image",
       "ask_question",
@@ -97,7 +96,10 @@ describe("AntigravityBuiltinToolNameSchema", () => {
 
   test("rejects unknown tool names in strict enum", () => {
     expect(AntigravityBuiltinToolNameSchema.safeParse("unknown_tool").success).toBe(false);
-    expect(AntigravityBuiltinToolNameSchema.safeParse("call_mcp_tool").success).toBe(false);
+    for (const name of ["view_file", "replace_file_content", "write_to_file", "read_url_content"]) {
+      expect(AntigravityBuiltinToolNameSchema.safeParse(name).success).toBe(false);
+      expect(AntigravityLegacyToolNameSchema.safeParse(name).success).toBe(true);
+    }
   });
 
   test("AntigravityToolNameSchema accepts built-in tools and arbitrary custom/MCP strings", () => {
@@ -595,7 +597,7 @@ describe("AntigravityTypedToolCall & ParseAntigravityToolCall", () => {
       },
     ] as const;
 
-  test("discriminates and parses each of the 14 tool calls", () => {
+  test("discriminates and parses current and previously captured tool calls", () => {
     for (const call of calls) {
       const parsed = ParseAntigravityToolCall(call);
       expect(parsed.success, `Failed to parse tool call for ${call.name}`).toBe(true);
@@ -605,7 +607,7 @@ describe("AntigravityTypedToolCall & ParseAntigravityToolCall", () => {
     }
   });
 
-  test("ParseAntigravityToolArgs parses matching args for all 14 tools and falls back to JsonObjectSchema", () => {
+  test("ParseAntigravityToolArgs validates captured calls and accepts custom-tool objects", () => {
     for (const call of calls) {
       const result = ParseAntigravityToolArgs(call.name, call.args);
       expect(result.success, `Failed to parse tool args for ${call.name}`).toBe(true);

@@ -68,7 +68,7 @@ export type AntigravityHooksFile = z.infer<typeof AntigravityHooksFileSchema>;
 export const AntigravityHookInputBaseSchema = z
   .object({
     conversationId: OptionalStringField,
-    hookEventName: AntigravityHookEventNameSchema.optional(),
+    hookEventName: OptionalStringField,
     cwd: OptionalStringField,
     lastUserInput: OptionalStringField,
     workspacePaths: z.array(z.string()).optional(),

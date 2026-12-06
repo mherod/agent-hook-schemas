@@ -295,6 +295,44 @@ describe("Gemini released hook contracts", () => {
   });
 });
 
+describe("Antigravity file, MCP and decision contracts", () => {
+  test("validates all six new tools through both public dispatchers and their named parsers", () => {
+    const cases = [
+      ["read_file", ant.ParseAntigravityReadFileArgs, { Path: "/file", StartLine: 1, EndLine: 4, ByteOffset: 0 }, { Path: 7 }],
+      ["write_file", ant.ParseAntigravityWriteFileArgs, { Path: "/file", Content: "", Append: true, ArtifactMetadata: { Summary: "note" } }, { Path: "/file", Content: 3 }],
+      ["edit_file", ant.ParseAntigravityEditFileArgs, { Path: "/file", Target: "old", Replacement: "new" }, { Path: "/file", Target: "old" }],
+      ["call_mcp_tool", ant.ParseAntigravityCallMcpToolArgs, { ServerName: "search", ToolName: "find", Arguments: { q: "docs" } }, { ServerName: "search", ToolName: "find" }],
+      ["list_resources", ant.ParseAntigravityListResourcesArgs, { ServerName: "search" }, { ServerName: false }],
+      ["read_resource", ant.ParseAntigravityReadResourceArgs, { ServerName: "search", Uri: "resources://docs" }, { ServerName: "search", Uri: 2 }],
+    ] as const;
+    for (const [name, parse, valid, invalid] of cases) {
+      expect(parse(valid).success).toBe(true);
+      expect(parse(invalid).success).toBe(false);
+      expect(ant.ParseAntigravityToolArgs(name, valid).success).toBe(true);
+      expect(ant.ParseAntigravityToolArgs(name, invalid).success).toBe(false);
+      expect(ant.ParseAntigravityToolCall({ id: "call", name, args: valid }).data?.id).toBe("call");
+      expect(ant.ParseAntigravityToolCall({ name, args: invalid }).success).toBe(false);
+    }
+    expect(ant.ParseAntigravityToolArgs("__proto__", { future: true }).success).toBe(true);
+    const run = { CommandLine: "test", WaitMsBeforeAsync: 500, BypassSandbox: false, NotificationTimeoutSeconds: 3, toolSummary: "Check" };
+    expect(ant.ParseAntigravityToolArgs("run_command", run).data).toEqual(run);
+    expect(ant.ParseAntigravityToolArgs("run_command", { ...run, BypassSandbox: "false" }).success).toBe(false);
+    expect(ant.ParseAntigravityToolArgs("schedule", { Prompt: "check", ExactTiming: 1 }).success).toBe(false);
+  });
+
+  test("requires pre-tool decisions, validates injected messages and matches full tool names", () => {
+    expect(ant.ParseAntigravityHookOutput("PreToolUse", { decision: "auto_approve" }).success).toBe(true);
+    expect(ant.ParseAntigravityHookOutput("PreToolUse", {}).success).toBe(false);
+    expect(ant.ParseAntigravityHookOutput("PreInvocation", { terminationBehavior: "terminate", injectSteps: [{ errorMessage: { userMessage: "failed" } }] }).success).toBe(true);
+    expect(ant.ParseAntigravityHookOutput("PreInvocation", { terminationBehavior: "force_continue" }).success).toBe(false);
+    expect(ant.ParseAntigravityHookOutput("PreInvocation", { injectSteps: [{ errorMessage: { userMessage: 7 } }] }).success).toBe(false);
+    expect(ai.antigravityMatcherMatches("run_command", "prefix_run_command")).toBe(false);
+    expect(ai.antigravityMatcherMatches("read_file|run_command", "run_command")).toBe(true);
+    expect(ant.AntigravityHookInputBaseSchema.parse({ hookEventName: "FutureEvent" }).hookEventName).toBe("FutureEvent");
+    expect(ant.ParseAntigravityHookInput("PreToolUse", { toolCall: { name: "read_file", id: 7 } }).success).toBe(false);
+  });
+});
+
 describe("December hook registrations and failure policies", () => {
   test("parsing and merging retains failure policy on each supported handler", () => {
     for (const onFailure of ["block", "continue"] as const) {
