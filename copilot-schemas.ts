@@ -102,14 +102,16 @@ const CopilotStopReasonInputSchema = z.literal("end_turn").or(z.string());
 // Hook configuration
 // ---------------------------------------------------------------------------
 
-const CopilotMatcherEvents = new Set<string>([
+export const CopilotMatcherEvents: ReadonlySet<string> = new Set([
   "Notification",
   "PermissionRequest",
+  "PostToolUse",
   "PreCompact",
   "PreToolUse",
   "SubagentStart",
   "notification",
   "permissionRequest",
+  "postToolUse",
   "preCompact",
   "preToolUse",
   "subagentStart",
@@ -140,6 +142,10 @@ export const CopilotCommandHookHandlerSchema = CopilotHookHandlerCommonSchema.ex
   args: z.array(z.string()).optional(),
   bash: OptionalStringField,
   command: OptionalStringField,
+  // Per-platform command overrides in CLI custom-agent frontmatter.
+  windows: OptionalStringField,
+  linux: OptionalStringField,
+  osx: OptionalStringField,
   cwd: OptionalStringField,
   env: z.record(z.string(), z.string()).optional(),
   powershell: OptionalStringField,
@@ -151,7 +157,7 @@ export const CopilotCommandHookHandlerSchema = CopilotHookHandlerCommonSchema.ex
       path: ["command"],
     });
   }
-  if (data.exec !== undefined && (data.bash !== undefined || data.powershell !== undefined || data.command !== undefined)) {
+  if (data.exec !== undefined && [data.bash, data.powershell, data.command, data.windows, data.linux, data.osx].some(value => value !== undefined)) {
     ctx.addIssue({ code: "custom", message: "exec cannot be combined with shell command fields", path: ["exec"] });
   }
   if (data.args !== undefined && data.exec === undefined) {
@@ -254,10 +260,13 @@ export const CopilotHooksConfigSchema = z
             path: [event, i, "url"],
           });
         }
-        if (handler.matcher !== undefined && !CopilotMatcherEvents.has(event)) {
-          // Copilot ignores matcher outside the documented matcher events; this
-          // schema keeps the field for round-tripping instead of rejecting it.
-          continue;
+        if (handler.matcher !== undefined && CopilotMatcherEvents.has(event)) {
+          if (event === "PreToolUse" && (handler.matcher === "*" || handler.matcher === "**")) continue;
+          try {
+            new RegExp(`^(?:${handler.matcher})$`);
+          } catch {
+            ctx.addIssue({ code: "custom", message: "Invalid matcher regular expression", path: [event, i, "matcher"] });
+          }
         }
       }
     }
@@ -320,8 +329,12 @@ export function parseCopilotHooksDirectoryFile(json: unknown):
 // Hook stdin: camelCase format
 // ---------------------------------------------------------------------------
 
+const camelAgentFields = { agentId: OptionalStringField, agentType: OptionalStringField, parentAgentId: OptionalStringField };
+const vsCodeAgentFields = { agent_id: OptionalStringField, agent_type: OptionalStringField, parent_agent_id: OptionalStringField };
+
 export const CopilotCamelHookInputBaseSchema = z
   .object({
+    ...camelAgentFields,
     sessionId: z.string(),
     timestamp: z.number(),
     cwd: z.string(),
@@ -398,6 +411,7 @@ export type CopilotCamelPostToolUseFailureInput = z.infer<
 >;
 
 export const CopilotCamelAgentStopInputSchema = CopilotCamelHookInputBaseSchema.extend({
+  stop_hook_active: OptionalBooleanField,
   transcriptPath: z.string(),
   stopReason: CopilotStopReasonInputSchema,
 }).loose();
@@ -414,6 +428,7 @@ export type CopilotCamelSubagentStartInput = z.infer<
 >;
 
 export const CopilotCamelSubagentStopInputSchema = CopilotCamelHookInputBaseSchema.extend({
+  response: OptionalStringField,
   transcriptPath: z.string(),
   agentName: z.string(),
   agentDisplayName: OptionalStringField,
@@ -462,10 +477,12 @@ export const CopilotCamelHookEventInputSchema = z.union([
   CopilotCamelPreCompactInputSchema,
   CopilotCamelPreToolUseInputSchema,
 ]).superRefine((input, ctx) => {
-  // A transformed prompt also resembles userPromptSubmitted. Do not let that
-  // broader branch hide malformed fields on the more specific event.
-  if ("transformedPrompt" in input) {
-    const parsed = CopilotCamelUserPromptTransformedInputSchema.safeParse(input);
+  // Untagged subagent stops and transformed prompts also resemble simpler events.
+  const specific = "transformedPrompt" in input ? CopilotCamelUserPromptTransformedInputSchema
+    : "stopReason" in input ? ("agentName" in input ? CopilotCamelSubagentStopInputSchema : CopilotCamelAgentStopInputSchema)
+    : undefined;
+  if (specific) {
+    const parsed = specific.safeParse(input);
     if (!parsed.success) {
       for (const issue of parsed.error.issues) {
         ctx.addIssue({ code: "custom", path: issue.path, message: issue.message });
@@ -481,6 +498,7 @@ export type CopilotCamelHookEventInput = z.infer<typeof CopilotCamelHookEventInp
 
 export const CopilotVSCodeHookInputBaseSchema = z
   .object({
+    ...vsCodeAgentFields,
     session_id: OptionalStringField,
     timestamp: OptionalStringField,
     cwd: OptionalStringField,
@@ -563,6 +581,7 @@ export type CopilotVSCodePostToolUseFailureInput = z.infer<
 >;
 
 export const CopilotVSCodeStopInputSchema = CopilotVSCodeHookInputBaseSchema.extend({
+  stop_hook_active: OptionalBooleanField,
   hook_event_name: z.literal("Stop"),
   transcript_path: OptionalStringField,
   stop_reason: CopilotStopReasonInputSchema.optional(),
@@ -581,6 +600,7 @@ export type CopilotVSCodeSubagentStartInput = z.infer<
 >;
 
 export const CopilotVSCodeSubagentStopInputSchema = CopilotVSCodeHookInputBaseSchema.extend({
+  last_assistant_message: OptionalStringField,
   hook_event_name: z.literal("SubagentStop"),
   transcript_path: OptionalStringField,
   agent_name: OptionalStringField,
@@ -617,6 +637,8 @@ export type CopilotVSCodePreCompactInput = z.infer<
  */
 export const CopilotNotificationInputSchema = z
   .object({
+    ...camelAgentFields,
+    ...vsCodeAgentFields,
     sessionId: OptionalStringField,
     timestamp: OptionalNumberField,
     cwd: OptionalStringField,
@@ -704,7 +726,9 @@ const CopilotStopLikeStdoutSchema = z
 export const CopilotAgentStopStdoutSchema = CopilotStopLikeStdoutSchema;
 export type CopilotAgentStopStdout = z.infer<typeof CopilotAgentStopStdoutSchema>;
 
-export const CopilotSubagentStopStdoutSchema = CopilotStopLikeStdoutSchema;
+export const CopilotSubagentStopStdoutSchema = CopilotStopLikeStdoutSchema.safeExtend({
+  modifiedResponse: OptionalStringField,
+});
 export type CopilotSubagentStopStdout = z.infer<typeof CopilotSubagentStopStdoutSchema>;
 
 export const CopilotPermissionRequestBehaviorSchema = z.enum(["allow", "deny"]);
@@ -723,9 +747,11 @@ export type CopilotPermissionRequestStdout = z.infer<
   typeof CopilotPermissionRequestStdoutSchema
 >;
 
+const copilotAdditionalContext = z.string().nullish().transform(value => value ?? undefined);
+
 export const CopilotAdditionalContextStdoutSchema = z
   .object({
-    additionalContext: OptionalStringField,
+    additionalContext: copilotAdditionalContext,
   })
   .strict();
 export type CopilotAdditionalContextStdout = z.infer<
@@ -749,7 +775,7 @@ export const CopilotPostToolUseStdoutSchema = z.object({
     resultType: z.literal("success"),
     textResultForLlm: z.string(),
   }).strict().optional(),
-  additionalContext: OptionalStringField,
+  additionalContext: copilotAdditionalContext,
 }).strict();
 export type CopilotPostToolUseStdout = z.infer<typeof CopilotPostToolUseStdoutSchema>;
 
@@ -778,7 +804,7 @@ export const CopilotHookOutputSchema = z.union([
   CopilotUserPromptTransformedStdoutSchema,
   CopilotPostToolUseStdoutSchema,
   CopilotPreToolUseStdoutSchema,
-  CopilotAgentStopStdoutSchema,
+  CopilotSubagentStopStdoutSchema,
   CopilotPermissionRequestStdoutSchema,
   CopilotAdditionalContextStdoutSchema,
 ]);

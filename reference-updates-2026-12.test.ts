@@ -3,6 +3,8 @@ import * as claude from "./claude.ts";
 import * as ci from "./claude-hooks-integration.ts";
 import * as codex from "./codex.ts";
 import * as agents from "./codex-agents.ts";
+import * as copilot from "./copilot.ts";
+import * as cursor from "./cursor.ts";
 import * as ant from "./antigravity.ts";
 import * as ai from "./antigravity-hooks-integration.ts";
 
@@ -159,6 +161,84 @@ describe("Codex released hook contracts", () => {
       const spawn = { task_name: "review", message: "Read", service_tier: "priority" };
       expect(schema.parse(spawn).service_tier).toBe("priority");
       expect(schema.safeParse({ ...spawn, service_tier: 1 }).success).toBe(false);
+    }
+  });
+});
+
+describe("Copilot input, output and registration compatibility", () => {
+  test("subagent output can replace a response while root Stop retains its own contract", () => {
+    const rewrite = { modifiedResponse: "redacted", decision: "allow" as const };
+    expect(copilot.CopilotSubagentStopStdoutSchema.parse(rewrite)).toEqual(rewrite);
+    expect(copilot.ParseCopilotHookOutput(rewrite).data).toEqual(rewrite);
+    expect(copilot.CopilotAgentStopStdoutSchema.safeParse(rewrite).success).toBe(false);
+    expect(copilot.CopilotSubagentStopStdoutSchema.safeParse({ ...rewrite, decision: "block" }).success).toBe(false);
+    for (const schema of [copilot.CopilotSessionStartStdoutSchema, copilot.CopilotPostToolUseStdoutSchema]) {
+      expect(schema.parse({ additionalContext: null }).additionalContext).toBeUndefined();
+      expect(schema.safeParse({ additionalContext: 1 }).success).toBe(false);
+    }
+  });
+
+  test("validates stop responses, retry flags and provenance in both wire formats", () => {
+    const base = { sessionId: "session", timestamp: 1, cwd: "/project", transcriptPath: "/log", stopReason: "end_turn" };
+    const child = { ...base, agentName: "review", agentId: "child", agentType: "review", parentAgentId: "parent", response: "done" };
+    expect(copilot.ParseCopilotHookInput(child).success).toBe(true);
+    expect(copilot.ParseCopilotHookInput({ ...child, response: 3 }).success).toBe(false);
+    expect(copilot.ParseCopilotHookInput({ ...child, parentAgentId: 3 }).success).toBe(false);
+    expect(copilot.ParseCopilotHookInput({ ...base, stop_hook_active: true }).success).toBe(true);
+    expect(copilot.ParseCopilotHookInput({ ...base, stop_hook_active: "yes" }).success).toBe(false);
+    const vs = { hook_event_name: "SubagentStop", last_assistant_message: "done", agent_id: "child", agent_type: "review", parent_agent_id: "parent" };
+    expect(copilot.ParseCopilotHookInput(vs).success).toBe(true);
+    expect(copilot.ParseCopilotHookInput({ ...vs, last_assistant_message: 7 }).success).toBe(false);
+    expect(copilot.ParseCopilotHookInput({ ...vs, parent_agent_id: 7 }).success).toBe(false);
+    expect(copilot.ParseCopilotHookInput({ hook_event_name: "Stop", stop_hook_active: "yes" }).success).toBe(false);
+  });
+
+  test("keeps platform overrides and reports malformed directory entries without losing sibling commands", () => {
+    const platform = { ...command, windows: "win.ps1", linux: "linux.sh", osx: "mac.sh" };
+    expect(copilot.CopilotHooksConfigSchema.parse({ PostToolUse: [platform] }).PostToolUse).toEqual([platform]);
+    for (const event of ["preToolUse", "PostToolUse", "notification"] as const) {
+      const hooks = { [event]: [{ ...command, matcher: "[" }, { ...command, matcher: "valid|name" }] };
+      const loaded = copilot.parseCopilotHooksDirectoryFile({ version: 1, hooks });
+      if (!loaded.ok) throw loaded.error;
+      expect(loaded.file.hooks[event]).toEqual([{ ...command, matcher: "valid|name" }]);
+      expect(loaded.diagnostics.map(({ event, index }) => [event, index])).toEqual([[event, 0]]);
+      expect(copilot.CopilotSettingsSchema.safeParse({ hooks }).success).toBe(false);
+    }
+    const wildcard = { ...command, matcher: "**" };
+    expect(copilot.CopilotHooksConfigSchema.safeParse({ PreToolUse: [wildcard] }).success).toBe(true);
+    expect(copilot.CopilotHooksConfigSchema.safeParse({ preToolUse: [wildcard] }).success).toBe(false);
+    expect(copilot.CopilotHooksConfigSchema.safeParse({ agentStop: [{ ...command, matcher: "[" }] }).success).toBe(true);
+  });
+
+  test("resolves both notification spellings from the shared payload and honors an explicit spelling", () => {
+    const native = { ...command, matcher: "agent_idle" };
+    const compatible = { ...native, command: "compatible" };
+    const config = { notification: [native], Notification: [compatible] };
+    const input = copilot.CopilotNotificationInputSchema.parse({ hook_event_name: "Notification", notification_type: "agent_idle" });
+    expect(copilot.resolveMatchingCopilotHandlersFromInput(config, input)).toEqual([native, compatible]);
+    expect(copilot.resolveMatchingCopilotHandlersFromInput(config, input, "notification")).toEqual([native]);
+    expect(copilot.resolveMatchingCopilotHandlersFromInput(config, input, "Notification")).toEqual([compatible]);
+  });
+});
+
+describe("Cursor and Grok Build Agents Window", () => {
+  test("checks version and tool-failure recovery through the public parsers", () => {
+    expect(cursor.ParseCursorHooksFile({ hooks: {} }).success).toBe(false);
+    expect(cursor.ParseCursorHooksFile({ version: 1, hooks: {} }).success).toBe(true);
+    const context = { additional_context: "Try the workspace-relative path" };
+    expect(cursor.ParseCursorHookOutput("postToolUseFailure", context).data).toEqual(context);
+    expect(cursor.ParseCursorHookOutput("postToolUseFailure", { updated_mcp_tool_output: {} }).success).toBe(false);
+    expect(cursor.ParseCursorHookOutput("postToolUseFailure", { additional_context: 1 }).success).toBe(false);
+  });
+
+  test("validates each cloud event against its deployment surface", () => {
+    const editor = new Set(["workspaceOpen", "beforeTabFileRead", "afterTabFileEdit"]);
+    const worker = new Set(["sessionStart", "sessionEnd", "beforeMCPExecution", "afterMCPExecution"]);
+    for (const event of cursor.CursorHookEventNameSchema.options) {
+      const config = { version: 1, hooks: { [event]: [{ command: "check" }] } };
+      expect(cursor.ParseCursorHooksFile(config).success).toBe(true);
+      expect(cursor.CursorCloudHooksFileSchema.safeParse(config).success).toBe(!editor.has(event) && !worker.has(event));
+      expect(cursor.CursorSelfHostedHooksFileSchema.safeParse(config).success).toBe(!editor.has(event));
     }
   });
 });

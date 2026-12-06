@@ -189,8 +189,8 @@ describe("Cursor reference updates", () => {
     expect(parsed.success).toBe(true);
     if (parsed.success) expect(parsed.data.hooks.stop?.[0]?.loop_limit).toBeNull();
     expect(cursor.CursorCloudHooksFileSchema.safeParse(input).success).toBe(false);
-    expect(cursor.CursorCloudHooksFileSchema.safeParse({ hooks: { stop: [{ command: "check" }] } }).success).toBe(true);
-    expect(cursor.ParseCursorHooksFile({ hooks: { stop: [{ command: "check", matcher: {} }] } }).success).toBe(false);
+    expect(cursor.CursorCloudHooksFileSchema.safeParse({ version: 1, hooks: { stop: [{ command: "check" }] } }).success).toBe(true);
+    expect(cursor.ParseCursorHooksFile({ version: 1, hooks: { stop: [{ command: "check", matcher: {} }] } }).success).toBe(false);
   });
   test("stdout validation uses the event and cannot fall through to an empty schema", () => {
     expect(cursor.ParseCursorHookOutput("preToolUse", { permission: "allow", updated_input: { command: "audit" } }).success).toBe(true);

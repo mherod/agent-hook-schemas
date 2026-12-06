@@ -376,8 +376,7 @@ export function ParseCursorHookInput(json: unknown) {
   return CursorHookEventInputSchema.safeParse(json);
 }
 
-// Configuration follows the executable string-matcher examples in the reference.
-// The reference's table says "object" but specifies no object matcher contract.
+// Agents Window matchers are regular expression strings.
 export const CursorHookHandlerCommonSchema = z.object({
   timeout: z.number().nonnegative().optional(),
   matcher: z.string().optional(),
@@ -408,17 +407,29 @@ export type CursorHookHandler = z.infer<typeof CursorHookHandlerSchema>;
 export const CursorHooksConfigSchema = z.partialRecord(CursorHookEventNameSchema, z.array(CursorHookHandlerSchema));
 export type CursorHooksConfig = z.infer<typeof CursorHooksConfigSchema>;
 export const CursorHooksFileSchema = z.object({
-  version: z.literal(1).default(1),
+  version: z.literal(1),
   hooks: CursorHooksConfigSchema,
 }).loose();
 export type CursorHooksFile = z.infer<typeof CursorHooksFileSchema>;
 
-/** Cloud agents execute command hooks only. Validate separately from desktop configuration. */
-export const CursorCloudHooksFileSchema = CursorHooksFileSchema.superRefine((file, ctx) => {
+const cursorEditorOnlyEvents = new Set(["workspaceOpen", "beforeTabFileRead", "afterTabFileEdit"]);
+const cursorSelfHostedOnlyEvents = new Set(["sessionStart", "sessionEnd", "beforeMCPExecution", "afterMCPExecution"]);
+
+/** Self-hosted workers also emit session lifecycle and worker-local MCP events. */
+export const CursorSelfHostedHooksFileSchema = CursorHooksFileSchema.superRefine((file, ctx) => {
   for (const [event, handlers] of Object.entries(file.hooks)) {
+    if (cursorEditorOnlyEvents.has(event)) ctx.addIssue({ code: "custom", message: "This hook requires the editor", path: ["hooks", event] });
     for (const [index, handler] of handlers.entries()) {
       if (handler.type === "prompt") ctx.addIssue({ code: "custom", message: "Cloud agents only support command hooks", path: ["hooks", event, index, "type"] });
     }
+  }
+});
+export type CursorSelfHostedHooksFile = z.infer<typeof CursorSelfHostedHooksFileSchema>;
+
+/** Vendor-hosted cloud agents run the documented subset of command events. */
+export const CursorCloudHooksFileSchema = CursorSelfHostedHooksFileSchema.superRefine((file, ctx) => {
+  for (const event of Object.keys(file.hooks)) {
+    if (cursorSelfHostedOnlyEvents.has(event)) ctx.addIssue({ code: "custom", message: "This cloud hook requires a self-hosted worker", path: ["hooks", event] });
   }
 });
 export type CursorCloudHooksFile = z.infer<typeof CursorCloudHooksFileSchema>;
@@ -447,6 +458,8 @@ export const CursorPostToolUseStdoutSchema = z.object({
   additional_context: OptionalStringField,
 }).strict();
 export type CursorPostToolUseStdout = z.infer<typeof CursorPostToolUseStdoutSchema>;
+export const CursorPostToolUseFailureStdoutSchema = CursorPostToolUseStdoutSchema.pick({ additional_context: true });
+export type CursorPostToolUseFailureStdout = z.infer<typeof CursorPostToolUseFailureStdoutSchema>;
 
 export const CursorSubagentStartStdoutSchema = z.object({
   permission: z.enum(["allow", "deny"]).optional(),
@@ -495,7 +508,7 @@ export const CursorHookOutputSchemas = {
   sessionStart: CursorSessionStartStdoutSchema,
   preCompact: CursorPreCompactStdoutSchema,
   workspaceOpen: CursorWorkspaceOpenStdoutSchema,
-  postToolUseFailure: CursorObservationalStdoutSchema,
+  postToolUseFailure: CursorPostToolUseFailureStdoutSchema,
   afterAgentResponse: CursorObservationalStdoutSchema,
   afterAgentThought: CursorObservationalStdoutSchema,
   afterFileEdit: CursorObservationalStdoutSchema,

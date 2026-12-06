@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   CopilotHookEventNameSchema,
   CopilotHooksFileSchema,
+  CopilotMatcherEvents,
   parseCopilotHooksDirectoryFile,
   type CopilotHookEventInput,
   type CopilotHookEventName,
@@ -57,21 +58,6 @@ export function mergeCopilotHooksDirectoryFiles(files: unknown[]) {
 // Matcher matching
 // ---------------------------------------------------------------------------
 
-const COPILOT_MATCHER_EVENTS: ReadonlySet<CopilotHookEventName> = new Set([
-  "Notification",
-  "PermissionRequest",
-  "PostToolUse",
-  "PreCompact",
-  "PreToolUse",
-  "SubagentStart",
-  "notification",
-  "permissionRequest",
-  "postToolUse",
-  "preCompact",
-  "preToolUse",
-  "subagentStart",
-]);
-
 /**
  * Copilot matcher regexes are anchored as `^(?:matcher)$`. Invalid regexes
  * fail closed, matching the runtime behavior that skips invalid entries.
@@ -109,10 +95,6 @@ export function copilotHttpHookUrlAllowed(url: string, allowLocalhost = false): 
   } catch { return false; }
 }
 
-function copilotEventUsesMatcher(event: CopilotHookEventName): boolean {
-  return COPILOT_MATCHER_EVENTS.has(event);
-}
-
 // ---------------------------------------------------------------------------
 // Handler resolution
 // ---------------------------------------------------------------------------
@@ -124,7 +106,7 @@ export function resolveMatchingCopilotHandlers(
 ): CopilotHookHandler[] {
   const handlers = config[event];
   if (!handlers?.length) return [];
-  if (!copilotEventUsesMatcher(event)) return handlers;
+  if (!CopilotMatcherEvents.has(event)) return handlers;
   if (event === "PreToolUse") {
     return handlers.filter((handler) => copilotClaudePreToolMatcherMatches(handler.matcher, subject));
   }
@@ -212,11 +194,13 @@ export function resolveMatchingCopilotHandlersFromInput(
 ): CopilotHookHandler[] {
   const event = eventOverride ?? copilotEventNameFromInput(input);
   if (!event) return [];
-  return resolveMatchingCopilotHandlers(
-    config,
-    event,
-    copilotResolutionSubjectFromInput(event, input),
-  );
+  const subject = copilotResolutionSubjectFromInput(event, input);
+  if (!eventOverride && event === "Notification") {
+    // Both registration spellings receive the same wire discriminator.
+    return Object.keys(config).filter(key => key === "notification" || key === "Notification")
+      .flatMap(key => resolveMatchingCopilotHandlers(config, key, subject));
+  }
+  return resolveMatchingCopilotHandlers(config, event, subject);
 }
 
 /** Effective timeout in seconds (Copilot default: 30). */
