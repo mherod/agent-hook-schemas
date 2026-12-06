@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, expectTypeOf, test } from "bun:test";
 import * as claude from "./claude.ts";
 import * as ci from "./claude-hooks-integration.ts";
 import * as codex from "./codex.ts";
@@ -135,6 +135,11 @@ describe("Codex released hook contracts", () => {
   });
 
   test("validates parent-agent metadata and event-specific reply tags", () => {
+    for (const hook_event_name of ["SubagentStart", "SubagentStop"] as const) {
+      const parsed = codex.ParseCodexHookInput({ hook_event_name, agent_type: "review" });
+      if (!parsed.success) throw parsed.error;
+      expect(codex.codexResolutionContextFromInput(parsed.data)).toEqual({ subject: "review" });
+    }
     for (const event of ["PreToolUse", "PermissionRequest", "PostToolUse", "PreCompact", "PostCompact", "UserPromptSubmit"] as const) {
       const input = { hook_event_name: event, agent_id: "child", agent_type: "reviewer" };
       expect(codex.ParseCodexHookInput(input)).toEqual({ success: true, data: input });
@@ -314,6 +319,10 @@ describe("Antigravity file, MCP and decision contracts", () => {
       expect(ant.ParseAntigravityToolCall({ name, args: invalid }).success).toBe(false);
     }
     expect(ant.ParseAntigravityToolArgs("__proto__", { future: true }).success).toBe(true);
+    expectTypeOf(ant.ParseAntigravityToolArgs("read_file", {}).data?.Path).toEqualTypeOf<string | undefined>();
+    const call = ant.ParseAntigravityToolCall({ name: "read_file", args: { Path: "/file" } });
+    if (!call.success || call.data.name !== "read_file") throw new Error("Expected read_file");
+    expectTypeOf(call.data.args?.Path).toEqualTypeOf<string | undefined>();
     const run = { CommandLine: "test", WaitMsBeforeAsync: 500, BypassSandbox: false, NotificationTimeoutSeconds: 3, toolSummary: "Check" };
     expect(ant.ParseAntigravityToolArgs("run_command", run).data).toEqual(run);
     expect(ant.ParseAntigravityToolArgs("run_command", { ...run, BypassSandbox: "false" }).success).toBe(false);
@@ -329,6 +338,7 @@ describe("Antigravity file, MCP and decision contracts", () => {
     expect(ai.antigravityMatcherMatches("run_command", "prefix_run_command")).toBe(false);
     expect(ai.antigravityMatcherMatches("read_file|run_command", "run_command")).toBe(true);
     expect(ant.AntigravityHookInputBaseSchema.parse({ hookEventName: "FutureEvent" }).hookEventName).toBe("FutureEvent");
+    expect(ant.ParseAntigravityHookInput("FutureEvent", { hookEventName: "FutureEvent", cwd: "/work" }).data?.cwd).toBe("/work");
     expect(ant.ParseAntigravityHookInput("PreToolUse", { toolCall: { name: "read_file", id: 7 } }).success).toBe(false);
   });
 });

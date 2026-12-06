@@ -750,8 +750,11 @@ type AntigravityKnownToolName = keyof typeof AntigravityToolInputSchemas;
 export type AntigravityToolArgs<N extends AntigravityKnownToolName> = z.infer<(typeof AntigravityToolInputSchemas)[N]>;
 
 function antigravityTypedCall<N extends AntigravityKnownToolName>(name: N) {
-  const args: (typeof AntigravityToolInputSchemas)[N] = AntigravityToolInputSchemas[name];
-  return z.object({ name: z.literal(name), id: OptionalStringField, args: args.optional() }).loose();
+  return z.object({
+    name: z.literal(name),
+    id: OptionalStringField,
+    args: z.optional(AntigravityToolInputSchemas[name]),
+  }).loose();
 }
 
 /** Narrow a current or historical hook tool call by its name. */

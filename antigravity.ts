@@ -167,8 +167,9 @@ export function ParseAntigravityHookInput(
   | ReturnType<typeof AntigravityPreInvocationInputSchema.safeParse>
   | ReturnType<typeof AntigravityPostInvocationInputSchema.safeParse>
   | ReturnType<typeof AntigravityStopInputSchema.safeParse>;
+export function ParseAntigravityHookInput(event: string, json: unknown): ReturnType<typeof AntigravityHookInputBaseSchema.safeParse>;
 export function ParseAntigravityHookInput(
-  event: AntigravityHookEventName,
+  event: string,
   json: unknown,
 ) {
   switch (event) {
