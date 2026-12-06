@@ -125,24 +125,18 @@ export function resolveMatchingCodexHandlers(
   const groups = config[event];
   if (!groups?.length) return [];
 
-  const out: CodexHookHandler[] = [];
-  if (codexMatcherIgnoredForEvent(event)) {
-    for (const g of groups) {
-      for (const h of g.hooks) {
-        if (handlerIfPasses(h, ctx)) out.push(h);
-      }
-    }
-    return out;
+  const subjects = [ctx.subject];
+  if (event === "PreToolUse" || event === "PostToolUse" || event === "PermissionRequest") {
+    if (ctx.subject === "apply_patch") subjects.push("Edit", "Write");
+    if (ctx.subject === "spawn_agent") subjects.push("Agent");
   }
-  for (const g of groups) {
-    const subjects =
-      (event === "PreToolUse" || event === "PermissionRequest" || event === "PostToolUse") &&
-      ctx.subject === "apply_patch"
-        ? [ctx.subject, "Edit", "Write"]
-        : [ctx.subject];
-    if (!subjects.some((subject) => codexMatcherMatches(g.matcher, subject))) continue;
-    for (const h of g.hooks) {
-      if (handlerIfPasses(h, ctx)) out.push(h);
+  const out: CodexHookHandler[] = [];
+  for (const group of groups) {
+    if (!codexMatcherIgnoredForEvent(event) && !subjects.some(subject => codexMatcherMatches(group.matcher, subject))) continue;
+    for (const handler of group.hooks) {
+      if ((handler.type === "command" || handler.type === "mcp_tool") && handlerIfPasses(handler, ctx)) {
+        out.push(handler);
+      }
     }
   }
   return out;

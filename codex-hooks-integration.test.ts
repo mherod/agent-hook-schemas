@@ -14,7 +14,7 @@ import {
   CodexCommandHookHandlerSchema,
   CodexSessionEndStdoutSchema,
   ParseCodexHookInput,
-  type CodexHookHandler,
+  type CodexConfiguredHookHandler,
 } from "./index.ts";
 
 const cmd = (c: string, extra?: Partial<{ timeout: number; timeoutSec: number; if: string }>) =>
@@ -24,7 +24,7 @@ const cmd = (c: string, extra?: Partial<{ timeout: number; timeoutSec: number; i
     ...extra,
   });
 
-function asCommandHandler(handler: CodexHookHandler | undefined) {
+function asCommandHandler(handler: CodexConfiguredHookHandler | undefined) {
   if (!handler || handler.type !== "command") throw new Error("Expected a command hook handler");
   return handler;
 }

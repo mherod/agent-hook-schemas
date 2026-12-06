@@ -34,6 +34,7 @@ const cases = {
   get_goal: { valid: {}, invalid: null },
   update_goal: { valid: { status: "complete" }, invalid: { status: "active" } },
   request_user_input: { valid: { questions: [question] }, invalid: { questions: [] } },
+  send_message_to_user_async: { valid: { message: "Build completed" }, invalid: { message: 42 } },
   request_user_input_async: { valid: { questions: [{ title: "Which scope?", options: ["Core", "App"] }] },
     invalid: { questions: [{ question: "Which scope?" }] } },
   list_mcp_resources: { valid: { server: "example", cursor: "next" }, invalid: { server: 1 } },
@@ -64,7 +65,7 @@ describe("Codex core tool contracts", () => {
   test("every exposed core name has a schema and an independently specified fixture", () => {
     expect<readonly string[]>(CodexBuiltinToolNameSchema.options.toSorted()).toEqual(Object.keys(cases).toSorted());
     expect(Object.keys(CodexBuiltinToolInputSchemas).toSorted()).toEqual(Object.keys(cases).toSorted());
-    expect(Object.keys(cases)).toHaveLength(19);
+    expect(Object.keys(cases)).toHaveLength(20);
   });
 
   for (const name of CodexBuiltinToolNameSchema.options) {

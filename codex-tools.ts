@@ -86,6 +86,8 @@ export const CodexListMcpResourcesToolInputSchema = z.object({
   cursor: z.string().optional(),
   server: z.string().optional(),
 }).loose();
+export const CodexSendMessageToUserAsyncToolInputSchema = z.object({ message: z.string() }).loose();
+export type CodexSendMessageToUserAsyncToolInput = z.infer<typeof CodexSendMessageToUserAsyncToolInputSchema>;
 export const CodexListMcpResourceTemplatesToolInputSchema = CodexListMcpResourcesToolInputSchema;
 export const CodexReadMcpResourceToolInputSchema = z.object({
   server: z.string(),
@@ -173,6 +175,7 @@ export const CodexBuiltinToolNameSchema = z.enum([
   "update_goal",
   "request_user_input",
   "request_user_input_async",
+  "send_message_to_user_async",
   "list_mcp_resources",
   "list_mcp_resource_templates",
   "read_mcp_resource",
@@ -196,6 +199,7 @@ export const CodexBuiltinToolInputSchemas = {
   "update_goal": CodexUpdateGoalToolInputSchema,
   "request_user_input": CodexRequestUserInputToolInputSchema,
   "request_user_input_async": CodexRequestUserInputAsyncToolInputSchema,
+  "send_message_to_user_async": CodexSendMessageToUserAsyncToolInputSchema,
   "list_mcp_resources": CodexListMcpResourcesToolInputSchema,
   "list_mcp_resource_templates": CodexListMcpResourceTemplatesToolInputSchema,
   "read_mcp_resource": CodexReadMcpResourceToolInputSchema,
@@ -221,6 +225,7 @@ export const CodexBuiltinToolInputSchema = z.discriminatedUnion("tool_name", [
   z.object({ tool_name: z.literal("update_goal"), tool_input: CodexUpdateGoalToolInputSchema }).loose(),
   z.object({ tool_name: z.literal("request_user_input"), tool_input: CodexRequestUserInputToolInputSchema }).loose(),
   z.object({ tool_name: z.literal("request_user_input_async"), tool_input: CodexRequestUserInputAsyncToolInputSchema }).loose(),
+  z.object({ tool_name: z.literal("send_message_to_user_async"), tool_input: CodexSendMessageToUserAsyncToolInputSchema }).loose(),
   z.object({ tool_name: z.literal("list_mcp_resources"), tool_input: CodexListMcpResourcesToolInputSchema }).loose(),
   z.object({ tool_name: z.literal("list_mcp_resource_templates"), tool_input: CodexListMcpResourceTemplatesToolInputSchema }).loose(),
   z.object({ tool_name: z.literal("read_mcp_resource"), tool_input: CodexReadMcpResourceToolInputSchema }).loose(),

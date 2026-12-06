@@ -51,7 +51,7 @@ describe("dist bundle smoke test", () => {
     const command = { tool_name: "exec_command" as const, tool_input: { cmd: "pwd" } };
     const page = { tool_name: "read_page" as const, tool_input: { page_id: "page" } };
     for (const entry of [root, codex, core]) {
-      expect(entry.CodexBuiltinToolNameSchema.options).toHaveLength(19);
+      expect(entry.CodexBuiltinToolNameSchema.options).toHaveLength(20);
       expect(entry.ParseCodexBuiltinToolInput(command)).toEqual({ success: true, data: command });
       expect(entry.ParseCodexBuiltinToolArgs("exec", "text(1);").success).toBe(true);
     }

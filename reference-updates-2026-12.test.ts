@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import * as claude from "./claude.ts";
 import * as ci from "./claude-hooks-integration.ts";
 import * as codex from "./codex.ts";
+import * as agents from "./codex-agents.ts";
 import * as ant from "./antigravity.ts";
 import * as ai from "./antigravity-hooks-integration.ts";
 
@@ -108,6 +109,57 @@ describe("Claude Code release contracts", () => {
     expect(claude.AskUserQuestionToolInputSchema.parse(question)).toEqual(question);
     expect(claude.NotebookEditToolInputSchema.safeParse({ notebook_path: "/n.ipynb", new_source: "1+2", edit_mode: "insert", cell_type: "code" }).success).toBe(true);
     expect(claude.NotebookEditToolInputSchema.safeParse({ notebook_path: 7 }).success).toBe(false);
+  });
+});
+
+describe("Codex released hook contracts", () => {
+  test("retains skipped compatibility entries while resolving executable siblings and tool aliases", () => {
+    const capped = { ...mcp, additionalContextLimit: 32 };
+    const entries = [{ type: "prompt" as const, prompt: "Review" }, command, { type: "agent" as const }, capped];
+    for (const event of ["PreToolUse", "PostToolUse", "PermissionRequest"] as const) {
+      const layer = { hooks: { [event]: [{ matcher: "^Agent$", hooks: entries }] } };
+      const merged = codex.mergeCodexHooksFiles([layer]);
+      if (!merged.ok) throw merged.error;
+      expect(merged.config[event]?.[0]?.hooks).toEqual(entries);
+      expect(codex.resolveMatchingCodexHandlers(merged.config, event, { subject: "spawn_agent" })).toEqual([command, capped]);
+      expect(codex.resolveMatchingCodexHandlers(merged.config, event, { subject: "AgentHelper" })).toEqual([]);
+    }
+    for (const limit of [0, 10001]) {
+      expect(codex.CodexMcpToolHookHandlerSchema.safeParse({ ...mcp, additionalContextLimit: limit }).success).toBe(false);
+    }
+    expect(codex.CodexConfiguredHookHandlerSchema.safeParse({ type: "unexpected" }).success).toBe(false);
+  });
+
+  test("validates parent-agent metadata and event-specific reply tags", () => {
+    for (const event of ["PreToolUse", "PermissionRequest", "PostToolUse", "PreCompact", "PostCompact", "UserPromptSubmit"] as const) {
+      const input = { hook_event_name: event, agent_id: "child", agent_type: "reviewer" };
+      expect(codex.ParseCodexHookInput(input)).toEqual({ success: true, data: input });
+      expect(codex.ParseCodexHookInput({ ...input, agent_id: 3 }).success).toBe(false);
+    }
+    for (const [event, schema] of [
+      ["PreToolUse", codex.CodexPreToolUseStdoutSchema],
+      ["PermissionRequest", codex.CodexPermissionRequestStdoutSchema],
+      ["PostToolUse", codex.CodexPostToolUseStdoutSchema],
+      ["SessionStart", codex.CodexSessionStartStdoutSchema],
+      ["UserPromptSubmit", codex.CodexUserPromptSubmitStdoutSchema],
+    ] as const) {
+      const details = event === "PermissionRequest" ? { decision: { behavior: "allow" } } : {};
+      expect(schema.safeParse({ hookSpecificOutput: { hookEventName: event, ...details } }).success).toBe(true);
+      expect(schema.safeParse({ hookSpecificOutput: { hookEventName: "Stop", ...details } }).success).toBe(false);
+    }
+  });
+
+  test("recognizes conditional worker stop and spawn service tiers", () => {
+    const input = { tool_name: "stop_agent", tool_input: { target: "/root/review" } };
+    expect(agents.ParseCodexCollaborationV2ToolInput({ ...input, tool_name: "stop_agent" }).data?.tool_input).toEqual(input.tool_input);
+    expect(agents.ParseCodexCollaborationV1ToolInput(input).success).toBe(false);
+    expect(agents.ParseCodexCollaborationV2ToolResponse("stop_agent", "").success).toBe(true);
+    expect(agents.ParseCodexCollaborationV2ToolResponse("stop_agent", { previous_status: "running" }).success).toBe(false);
+    for (const schema of [agents.CodexSpawnAgentV1ToolInputSchema, agents.CodexSpawnAgentV2ToolInputSchema]) {
+      const spawn = { task_name: "review", message: "Read", service_tier: "priority" };
+      expect(schema.parse(spawn).service_tier).toBe("priority");
+      expect(schema.safeParse({ ...spawn, service_tier: 1 }).success).toBe(false);
+    }
   });
 });
 

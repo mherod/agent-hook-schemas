@@ -1,9 +1,9 @@
 import { z } from "zod";
 
 /**
- * Codex collaboration contracts from rust-v0.153.4. V1 and V2 are distinct
+ * Codex collaboration contracts from rust-v0.174.0. V1 and V2 are distinct
  * interfaces selected by the host; a parsed shape does not imply availability.
- * https://github.com/openai/codex/blob/rust-v0.153.4/codex-rs/core/src/tools/handlers/multi_agents_spec.rs
+ * https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/core/src/tools/handlers/multi_agents_spec.rs
  * Objects stay loose for compatibility with captured and future host extensions.
  */
 export const CodexCollaborationV1ToolNameSchema = z.enum([
@@ -12,7 +12,7 @@ export const CodexCollaborationV1ToolNameSchema = z.enum([
 export type CodexCollaborationV1ToolName = z.infer<typeof CodexCollaborationV1ToolNameSchema>;
 
 export const CodexCollaborationV2ToolNameSchema = z.enum([
-  "spawn_agent", "send_message", "followup_task", "list_agents", "wait_agent", "interrupt_agent",
+  "spawn_agent", "send_message", "followup_task", "list_agents", "wait_agent", "interrupt_agent", "stop_agent",
 ]);
 export type CodexCollaborationV2ToolName = z.infer<typeof CodexCollaborationV2ToolNameSchema>;
 
@@ -42,6 +42,7 @@ export const CodexSpawnAgentV1ToolInputSchema = z.object({
   ...v1MessageFields,
   agent_type: z.string().optional(),
   fork_context: z.boolean().optional(),
+  service_tier: z.string().optional(),
   model: z.string().optional(),
   reasoning_effort: z.string().optional(),
 }).loose().refine(oneInputSource, inputSourceError);
@@ -75,6 +76,7 @@ export const CodexSpawnAgentV2ToolInputSchema = z.object({
   message: NonemptyMessageSchema,
   agent_type: z.string().optional(),
   fork_turns: CodexForkTurnsSchema.optional(),
+  service_tier: z.string().optional(),
   // Hosts may hide these options; presence here does not grant an override.
   model: z.string().optional(),
   reasoning_effort: z.string().optional(),
@@ -103,6 +105,10 @@ export type CodexWaitAgentV2ToolInput = z.infer<typeof CodexWaitAgentV2ToolInput
 /** Interrupts the turn while retaining the agent for subsequent messages/tasks. */
 export const CodexInterruptAgentV2ToolInputSchema = z.object({ target: z.string() }).loose();
 export type CodexInterruptAgentV2ToolInput = z.infer<typeof CodexInterruptAgentV2ToolInputSchema>;
+
+/** Available when the host enables stopping workers. */
+export const CodexStopAgentV2ToolInputSchema = CodexInterruptAgentV2ToolInputSchema;
+export type CodexStopAgentV2ToolInput = z.infer<typeof CodexStopAgentV2ToolInputSchema>;
 
 export const CodexAgentStatusSchema = z.union([
   z.enum(["pending_init", "running", "interrupted", "shutdown", "not_found"]),
@@ -162,6 +168,8 @@ export const CodexSendMessageV2ToolResponseSchema = z.string();
 export type CodexSendMessageV2ToolResponse = z.infer<typeof CodexSendMessageV2ToolResponseSchema>;
 export const CodexFollowupTaskV2ToolResponseSchema = CodexSendMessageV2ToolResponseSchema;
 export type CodexFollowupTaskV2ToolResponse = z.infer<typeof CodexFollowupTaskV2ToolResponseSchema>;
+export const CodexStopAgentV2ToolResponseSchema = z.literal("");
+export type CodexStopAgentV2ToolResponse = z.infer<typeof CodexStopAgentV2ToolResponseSchema>;
 
 export const CodexCollaborationV1ToolInputSchema = z.discriminatedUnion("tool_name", [
   z.object({ tool_name: z.literal("spawn_agent"), tool_input: CodexSpawnAgentV1ToolInputSchema }).loose(),
@@ -179,6 +187,7 @@ export const CodexCollaborationV2ToolInputSchema = z.discriminatedUnion("tool_na
   z.object({ tool_name: z.literal("list_agents"), tool_input: CodexListAgentsV2ToolInputSchema }).loose(),
   z.object({ tool_name: z.literal("wait_agent"), tool_input: CodexWaitAgentV2ToolInputSchema }).loose(),
   z.object({ tool_name: z.literal("interrupt_agent"), tool_input: CodexInterruptAgentV2ToolInputSchema }).loose(),
+  z.object({ tool_name: z.literal("stop_agent"), tool_input: CodexStopAgentV2ToolInputSchema }).loose(),
 ]);
 export type CodexCollaborationV2ToolInput = z.infer<typeof CodexCollaborationV2ToolInputSchema>;
 
@@ -197,6 +206,7 @@ export const CodexCollaborationV2ToolResponseSchemas = {
   list_agents: CodexListAgentsV2ToolResponseSchema,
   wait_agent: CodexWaitAgentV2ToolResponseSchema,
   interrupt_agent: CodexInterruptAgentV2ToolResponseSchema,
+  stop_agent: CodexStopAgentV2ToolResponseSchema,
 } satisfies Record<CodexCollaborationV2ToolName, z.ZodType>;
 
 export type CodexCollaborationV1ToolResponse<N extends CodexCollaborationV1ToolName = CodexCollaborationV1ToolName> =

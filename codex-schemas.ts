@@ -80,6 +80,8 @@ export type CodexPreToolUseBashToolInput = z.infer<typeof CodexPreToolUseBashToo
 export const CodexToolInputSchema = z.json();
 export type CodexToolInput = z.infer<typeof CodexToolInputSchema>;
 
+const codexAgentContextFields = { agent_id: OptionalStringField, agent_type: OptionalStringField };
+
 /**
  * `permission_mode` on Codex hook stdin (SessionStart, Stop, PreToolUse, UserPromptSubmit, …). Excludes Claude-only `auto`
  * (OpenAI Codex JSON Schema).
@@ -117,6 +119,7 @@ export type CodexSessionStartInput = z.infer<typeof CodexSessionStartInputSchema
  */
 export const CodexPreToolUseInputSchema = z
   .object({
+    ...codexAgentContextFields,
     cwd: z.string().optional(),
     hook_event_name: z.literal("PreToolUse"),
     model: z.string().optional(),
@@ -159,6 +162,7 @@ export type CodexPermissionRequestBashToolInput = z.infer<typeof CodexPermission
  */
 export const CodexPermissionRequestInputSchema = z
   .object({
+    ...codexAgentContextFields,
     cwd: z.string().optional(),
     hook_event_name: z.literal("PermissionRequest"),
     model: z.string().optional(),
@@ -183,6 +187,7 @@ export type CodexPermissionRequestInput = z.infer<typeof CodexPermissionRequestI
  */
 export const CodexPostToolUseInputSchema = z
   .object({
+    ...codexAgentContextFields,
     cwd: z.string().optional(),
     hook_event_name: z.literal("PostToolUse"),
     model: z.string().optional(),
@@ -204,6 +209,7 @@ export type CodexPostToolUseInput = z.infer<typeof CodexPostToolUseInputSchema>;
  */
 export const CodexUserPromptSubmitInputSchema = z
   .object({
+    ...codexAgentContextFields,
     cwd: z.string().optional(),
     hook_event_name: z.literal("UserPromptSubmit"),
     model: z.string().optional(),
@@ -265,6 +271,7 @@ export type CodexSubagentStartInput = z.infer<typeof CodexSubagentStartInputSche
  */
 export const CodexPreCompactInputSchema = z
   .object({
+    ...codexAgentContextFields,
     cwd: z.string().optional(),
     hook_event_name: z.literal("PreCompact"),
     model: z.string().optional(),
@@ -283,6 +290,7 @@ export type CodexPreCompactInput = z.infer<typeof CodexPreCompactInputSchema>;
  */
 export const CodexPostCompactInputSchema = z
   .object({
+    ...codexAgentContextFields,
     cwd: z.string().optional(),
     hook_event_name: z.literal("PostCompact"),
     model: z.string().optional(),
@@ -348,8 +356,7 @@ export const CodexInterruptInputSchema = CodexHookInputBaseSchema.extend({
 export type CodexInterruptInput = z.infer<typeof CodexInterruptInputSchema>;
 
 const CodexModelRequestFieldsSchema = z.object({
-  agent_id: OptionalStringField,
-  agent_type: OptionalStringField,
+  ...codexAgentContextFields,
   attempt_number: z.uint32(),
   cwd: z.string(),
   kind: z.enum(["sampling", "foreground_compaction", "background_compaction"]),
@@ -459,8 +466,13 @@ export const CodexHookHandlerSchema = z.discriminatedUnion("type", [
 ]);
 export type CodexHookHandler = z.infer<typeof CodexHookHandlerSchema>;
 
+/** Codex loads these compatibility entries but skips them when running hooks. */
+export const CodexSkippedHookHandlerSchema = z.object({ type: z.enum(["prompt", "agent"]) }).loose();
+export const CodexConfiguredHookHandlerSchema = z.union([CodexHookHandlerSchema, CodexSkippedHookHandlerSchema]);
+export type CodexConfiguredHookHandler = z.infer<typeof CodexConfiguredHookHandlerSchema>;
+
 export const CodexMatcherGroupSchema = SharedCommandMatcherGroupSchema.extend({
-  hooks: z.array(CodexHookHandlerSchema),
+  hooks: z.array(CodexConfiguredHookHandlerSchema),
 });
 export type CodexMatcherGroup = z.infer<typeof CodexMatcherGroupSchema>;
 
@@ -562,7 +574,7 @@ export type CodexPreToolUseDecisionWire = z.infer<typeof CodexPreToolUseDecision
  */
 export const CodexPreToolUseHookSpecificOutputWireSchema = z
   .object({
-    hookEventName: CodexHookEventNameWireSchema,
+    hookEventName: z.literal("PreToolUse"),
     additionalContext: NullableStringDefaultSchema,
     permissionDecision: z
       .union([CodexPreToolUsePermissionDecisionWireSchema, z.null()])
@@ -602,7 +614,7 @@ export type CodexBlockDecisionWire = z.infer<typeof CodexBlockDecisionWireSchema
  */
 export const CodexPermissionRequestHookSpecificOutputWireSchema = z
   .object({
-    hookEventName: CodexHookEventNameWireSchema,
+    hookEventName: z.literal("PermissionRequest"),
     decision: z
       .object({
         behavior: z.enum(["allow", "deny"]),
@@ -636,7 +648,7 @@ export type CodexPermissionRequestStdout = z.infer<typeof CodexPermissionRequest
  */
 export const CodexPostToolUseHookSpecificOutputWireSchema = z
   .object({
-    hookEventName: CodexHookEventNameWireSchema,
+    hookEventName: z.literal("PostToolUse"),
     additionalContext: NullableStringDefaultSchema,
     updatedMCPToolOutput: z.union([JsonObjectSchema, z.null()]).default(null),
   })
@@ -670,7 +682,7 @@ export type CodexPostToolUseHookSpecificStdout = CodexPostToolUseHookSpecificOut
  */
 export const CodexSessionStartHookSpecificOutputWireSchema = z
   .object({
-    hookEventName: CodexHookEventNameWireSchema,
+    hookEventName: z.literal("SessionStart"),
     additionalContext: NullableStringDefaultSchema,
   })
   .strict();
@@ -678,17 +690,20 @@ export type CodexSessionStartHookSpecificOutputWire = z.infer<
   typeof CodexSessionStartHookSpecificOutputWireSchema
 >;
 
-/** Alias of {@link CodexSessionStartHookSpecificOutputWireSchema}. */
-export const CodexHookSpecificOutputWireSchema = CodexSessionStartHookSpecificOutputWireSchema;
-export type CodexHookSpecificOutputWire = CodexSessionStartHookSpecificOutputWire;
+/** Shared context envelope for callers that handle several events. */
+export const CodexHookSpecificOutputWireSchema = CodexSessionStartHookSpecificOutputWireSchema.extend({
+  hookEventName: CodexHookEventNameWireSchema,
+});
+export type CodexHookSpecificOutputWire = z.infer<typeof CodexHookSpecificOutputWireSchema>;
 
 /**
  * Inner `hookSpecificOutput` for `user-prompt-submit.command.output` (`UserPromptSubmitHookSpecificOutputWire`;
  * same field set as {@link CodexSessionStartHookSpecificOutputWireSchema}).
  */
-export const CodexUserPromptSubmitHookSpecificOutputWireSchema =
-  CodexSessionStartHookSpecificOutputWireSchema;
-export type CodexUserPromptSubmitHookSpecificOutputWire = CodexSessionStartHookSpecificOutputWire;
+export const CodexUserPromptSubmitHookSpecificOutputWireSchema = CodexSessionStartHookSpecificOutputWireSchema.extend({
+  hookEventName: z.literal("UserPromptSubmit"),
+});
+export type CodexUserPromptSubmitHookSpecificOutputWire = z.infer<typeof CodexUserPromptSubmitHookSpecificOutputWireSchema>;
 
 /**
  * OpenAI Codex JSON Schema `user-prompt-submit.command.output`: strict top-level object
