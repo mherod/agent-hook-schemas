@@ -30,7 +30,7 @@ describe("Gemini settings integration", () => {
     ] };
     expect(resolveMatchingGeminiHandlerGroups(config, "BeforeTool", "read_file")).toEqual([
       { sequential: true, handlers: [command("a"), command("b")] },
-      { sequential: false, handlers: [command("c")] },
+      { sequential: true, handlers: [command("c")] },
     ]);
     expect(resolveMatchingGeminiHandlerGroups({}, "BeforeTool", "read_file")).toEqual([]);
   });
@@ -51,7 +51,9 @@ describe("Gemini settings integration", () => {
     expect(parsed.success).toBe(true);
     if (!parsed.success) throw parsed.error;
     expect(resolveMatchingGeminiHandlersFromInput({ [event]: [{ matcher: subject, hooks: [command("run")] }] }, parsed.data)).toEqual([command("run")]);
-    expect(resolveMatchingGeminiHandlersFromInput({ [event]: [{ matcher: "never-match", hooks: [command("skip")] }] }, parsed.data)).toEqual([]);
+    const hasContext = ["BeforeTool", "AfterTool", "SessionStart", "SessionEnd", "PreCompress"].includes(event);
+    expect(resolveMatchingGeminiHandlersFromInput({ [event]: [{ matcher: "never-match", hooks: [command("check")] }] }, parsed.data))
+      .toEqual(hasContext ? [] : [command("check")]);
   });
 
   test("unknown events resolve safely and malformed settings return errors", () => {

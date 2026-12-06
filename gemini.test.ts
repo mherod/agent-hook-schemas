@@ -62,13 +62,13 @@ describe("Gemini hooks (settings)", () => {
     expect(r.success).toBe(true);
   });
 
-  test("GeminiMatcherGroupSchema rejects invalid RegExp sources", () => {
+  test("GeminiMatcherGroupSchema accepts literal fallback patterns and wildcards", () => {
     expect(
       GeminiMatcherGroupSchema.safeParse({
         matcher: "(",
         hooks: [{ type: "command", command: "echo x" }],
       }).success,
-    ).toBe(false);
+    ).toBe(true);
     expect(
       GeminiMatcherGroupSchema.safeParse({
         matcher: "*",
@@ -255,7 +255,7 @@ describe("Gemini hooks (sequential-aware resolution)", () => {
     ...extra,
   });
 
-  test("resolveMatchingGeminiHandlerGroups preserves sequential flag", () => {
+  test("resolveMatchingGeminiHandlerGroups applies the event-wide sequential flag", () => {
     const config = GeminiHooksConfigSchema.parse({
       BeforeTool: [
         { matcher: "write_.*", sequential: true, hooks: [cmd("a.sh"), cmd("b.sh")] },
@@ -266,7 +266,7 @@ describe("Gemini hooks (sequential-aware resolution)", () => {
     expect(groups).toHaveLength(2);
     expect(groups[0]?.sequential).toBe(true);
     expect(groups[0]?.handlers.map((h) => h.command)).toEqual(["a.sh", "b.sh"]);
-    expect(groups[1]?.sequential).toBe(false);
+    expect(groups[1]?.sequential).toBe(true);
     expect(groups[1]?.handlers.map((h) => h.command)).toEqual(["c.sh"]);
   });
 

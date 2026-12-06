@@ -1,28 +1,18 @@
 import { z } from "zod";
 import {
-  type GeminiAfterAgentInput,
-  type GeminiAfterToolInput,
-  type GeminiBeforeAgentInput,
-  type GeminiBeforeToolInput,
   type GeminiCommandHookHandler,
   type GeminiHookEventInput,
   type GeminiHookEventName,
   type GeminiHooksConfig,
   type GeminiMatcherGroup,
-  type GeminiNotificationInput,
-  type GeminiPreCompressInput,
-  type GeminiSessionEndInput,
-  type GeminiSessionStartInput,
   type GeminiSettings,
   GeminiHookEventNameSchema,
   GeminiHooksConfigSchema,
   GeminiSettingsSchema,
-  geminiMatcherPatternCompiles,
 } from "./gemini.ts";
 import {
   mergeHookConfigLayers,
   parseSchemaResult,
-  regexMatcherMatches,
 } from "./common.ts";
 
 /** One settings layer: optional `hooks` plus other keys allowed (`.loose()`). */
@@ -32,8 +22,11 @@ const GeminiHooksSettingsLayerSchema = z
   })
   .loose();
 
-/** Tool events: `matcher` is a RegExp on the tool name. Other events: exact string match on the subject. */
-const GEMINI_TOOL_REGEX_EVENTS: ReadonlySet<GeminiHookEventName> = new Set(["BeforeTool", "AfterTool"]);
+/** These are the only events for which the CLI supplies matcher context. */
+const geminiMatcherFields: Partial<Record<GeminiHookEventName, string>> = {
+  BeforeTool: "tool_name", AfterTool: "tool_name",
+  SessionStart: "source", SessionEnd: "reason", PreCompress: "trigger",
+};
 
 /**
  * Merge hook matcher groups from multiple `settings.json` layers (later files in the array
@@ -68,12 +61,17 @@ export function geminiMatcherMatches(
   matcher: string | undefined,
   subject: string,
 ): boolean {
-  if (matcher === undefined || matcher === "" || matcher === "*") return true;
-  if (GEMINI_TOOL_REGEX_EVENTS.has(event)) {
-    if (!geminiMatcherPatternCompiles(matcher)) return false;
-    return regexMatcherMatches(matcher, subject, { wildcard: false });
+  const pattern = matcher?.trim();
+  const field = geminiMatcherFields[event];
+  if (!pattern || pattern === "*" || !field || !subject) return true;
+  if (field === "tool_name") {
+    try {
+      return new RegExp(pattern).test(subject);
+    } catch {
+      return pattern === subject;
+    }
   }
-  return matcher === subject;
+  return pattern === subject;
 }
 
 /** Command handlers that would run for this event and subject, in merge order then group order. */
@@ -82,37 +80,7 @@ export function resolveMatchingGeminiHandlers(
   event: GeminiHookEventName,
   subject: string,
 ): GeminiCommandHookHandler[] {
-  const groups = config[event];
-  if (!groups?.length) return [];
-  const out: GeminiCommandHookHandler[] = [];
-  for (const g of groups) {
-    if (geminiMatcherMatches(event, g.matcher, subject)) out.push(...g.hooks);
-  }
-  return out;
-}
-
-function subjectForGeminiInput(input: GeminiHookEventInput): string {
-  // Handle known event types; forward-compatible enums allow unknown event names
-  if ("source" in input && input.hook_event_name === "SessionStart") {
-    return (input as GeminiSessionStartInput).source ?? "";
-  }
-  if ("reason" in input && input.hook_event_name === "SessionEnd") {
-    return (input as GeminiSessionEndInput).reason ?? "";
-  }
-  if ("prompt" in input && (input.hook_event_name === "BeforeAgent" || input.hook_event_name === "AfterAgent")) {
-    return (input as GeminiBeforeAgentInput | GeminiAfterAgentInput).prompt ?? "";
-  }
-  if ("tool_name" in input && (input.hook_event_name === "BeforeTool" || input.hook_event_name === "AfterTool")) {
-    return (input as GeminiBeforeToolInput | GeminiAfterToolInput).tool_name ?? "";
-  }
-  if ("trigger" in input && input.hook_event_name === "PreCompress") {
-    return (input as GeminiPreCompressInput).trigger ?? "";
-  }
-  if ("notification_type" in input && input.hook_event_name === "Notification") {
-    return (input as GeminiNotificationInput).notification_type ?? "";
-  }
-  // Unknown event name: return empty string
-  return "";
+  return resolveMatchingGeminiHandlerGroups(config, event, subject).flatMap(group => group.handlers);
 }
 
 /** Resolve handlers from merged config + parsed stdin payload. */
@@ -120,14 +88,11 @@ export function resolveMatchingGeminiHandlersFromInput(
   config: GeminiHooksConfig,
   input: GeminiHookEventInput,
 ): GeminiCommandHookHandler[] {
-  // Forward-compatible: hook_event_name accepts unknown strings via .or(z.string())
-  // Only known events produce handlers, unknown events safely return empty array
-  const eventName = input.hook_event_name as GeminiHookEventName;
-  return resolveMatchingGeminiHandlers(
-    config,
-    eventName,
-    subjectForGeminiInput(input),
-  );
+  const event = GeminiHookEventNameSchema.safeParse(input.hook_event_name);
+  if (!event.success) return [];
+  const field = geminiMatcherFields[event.data];
+  const subject = field && input[field];
+  return resolveMatchingGeminiHandlers(config, event.data, typeof subject === "string" ? subject : "");
 }
 
 /** Effective timeout in milliseconds (Gemini default runtime: 60000). */
@@ -141,35 +106,38 @@ export function effectiveGeminiHandlerTimeoutMs(
 // Sequential-aware resolution
 // ---------------------------------------------------------------------------
 
-/** A resolved handler group preserving the `sequential` execution mode from the matcher group. */
+/** A source group with the effective execution mode for the entire event. */
 export type GeminiResolvedHandlerGroup = {
   sequential: boolean;
   handlers: GeminiCommandHookHandler[];
 };
 
 /**
- * Like {@link resolveMatchingGeminiHandlers} but preserves the `sequential` flag from
- * each matcher group. Gemini CLI runs hooks within a `sequential: true` group one at a
- * time (in order); groups without `sequential` (or `false`) run concurrently.
- *
- * Returns groups in merge order — the caller decides execution strategy per group.
+ * Preserve source order, keep the first entry for each name/command key, and
+ * apply the sequential mode of any retained entry to every group in the plan.
  */
 export function resolveMatchingGeminiHandlerGroups(
   config: GeminiHooksConfig,
   event: GeminiHookEventName,
   subject: string,
 ): GeminiResolvedHandlerGroup[] {
-  const groups = config[event];
-  if (!groups?.length) return [];
-  const out: GeminiResolvedHandlerGroup[] = [];
-  for (const g of groups) {
-    if (!geminiMatcherMatches(event, g.matcher, subject)) continue;
-    out.push({
-      sequential: g.sequential ?? false,
-      handlers: g.hooks,
+  const retained: GeminiCommandHookHandler[][] = [];
+  const seen = new Set<string>();
+  let sequential = false;
+  for (const group of config[event] ?? []) {
+    if (!geminiMatcherMatches(event, group.matcher, subject)) continue;
+    const handlers = group.hooks.filter(handler => {
+      const key = `${handler.name ?? ""}:${handler.command}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
     });
+    if (handlers.length) {
+      retained.push(handlers);
+      if (group.sequential) sequential = true;
+    }
   }
-  return out;
+  return retained.map(handlers => ({ handlers, sequential }));
 }
 
 // ---------------------------------------------------------------------------

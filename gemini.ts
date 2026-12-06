@@ -38,9 +38,8 @@ export const GeminiCommandHookHandlerSchema = z.object({
 export type GeminiCommandHookHandler = z.infer<typeof GeminiCommandHookHandlerSchema>;
 
 /**
- * Whether `matcher` is usable at runtime: omitted, `""`, and `*` are wildcards (Gemini docs);
- * any other value must compile as a JavaScript `RegExp` source (tool hooks use regex; lifecycle
- * values such as `startup` are valid literal patterns).
+ * Whether a matcher is a wildcard or compiles as a JavaScript regular expression.
+ * The CLI can also match a malformed expression as a literal tool name.
  */
 export function geminiMatcherPatternCompiles(matcher: string | undefined): boolean {
   if (matcher === undefined) return true;
@@ -62,16 +61,6 @@ export const GeminiMatcherGroupSchema = z
     matcher: OptionalStringField,
     sequential: OptionalBooleanField,
     hooks: z.array(GeminiCommandHookHandlerSchema),
-  })
-  .superRefine((data, ctx) => {
-    if (!geminiMatcherPatternCompiles(data.matcher)) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message:
-          'matcher must be omitted, "", "*", or a valid JavaScript regular expression source',
-        path: ["matcher"],
-      });
-    }
   });
 export type GeminiMatcherGroup = z.infer<typeof GeminiMatcherGroupSchema>;
 
@@ -115,6 +104,11 @@ export type GeminiSettingsHooksFragment = z.infer<typeof GeminiSettingsHooksFrag
 export const GeminiSettingsSchema = z
   .object({
     hooks: GeminiHooksConfigSchema.optional(),
+    hooksConfig: z.object({
+      enabled: OptionalBooleanField,
+      disabled: z.array(z.string()).optional(),
+      notifications: OptionalBooleanField,
+    }).loose().optional(),
   })
   .loose();
 export type GeminiSettings = z.infer<typeof GeminiSettingsSchema>;
@@ -206,17 +200,22 @@ export const GeminiBeforeToolSelectionInputSchema = GeminiHookInputBaseSchema.ex
 }).loose();
 export type GeminiBeforeToolSelectionInput = z.infer<typeof GeminiBeforeToolSelectionInputSchema>;
 
+export const GeminiMcpToolContextSchema = z.object({
+  server_name: z.string(),
+  tool_name: z.string(),
+  command: OptionalStringField,
+  args: z.array(z.string()).optional(),
+  cwd: OptionalStringField,
+  url: OptionalStringField,
+  tcp: OptionalStringField,
+}).loose();
+export type GeminiMcpToolContext = z.infer<typeof GeminiMcpToolContextSchema>;
+
 export const GeminiBeforeToolInputSchema = GeminiHookInputBaseSchema.extend({
   hook_event_name: z.literal("BeforeTool"),
   tool_name: OptionalToolNameField,
-  tool_input: z
-    .object({
-      command: z.string().optional(),
-      description: z.string().optional(),
-    })
-    .passthrough()
-    .optional(),
-  mcp_context: JsonObjectSchema.optional(),
+  tool_input: JsonObjectSchema.optional(),
+  mcp_context: GeminiMcpToolContextSchema.optional(),
   original_request_name: OptionalStringField,
 }).loose();
 export type GeminiBeforeToolInput = z.infer<typeof GeminiBeforeToolInputSchema>;
@@ -224,15 +223,9 @@ export type GeminiBeforeToolInput = z.infer<typeof GeminiBeforeToolInputSchema>;
 export const GeminiAfterToolInputSchema = GeminiHookInputBaseSchema.extend({
   hook_event_name: z.literal("AfterTool"),
   tool_name: OptionalToolNameField,
-  tool_input: z
-    .object({
-      command: z.string().optional(),
-      description: z.string().optional(),
-    })
-    .passthrough()
-    .optional(),
+  tool_input: JsonObjectSchema.optional(),
   tool_response: JsonObjectSchema.optional(),
-  mcp_context: JsonObjectSchema.optional(),
+  mcp_context: GeminiMcpToolContextSchema.optional(),
   original_request_name: OptionalStringField,
 }).loose();
 export type GeminiAfterToolInput = z.infer<typeof GeminiAfterToolInputSchema>;
@@ -373,8 +366,21 @@ export const GeminiHookStdoutCommonFieldsSchema = z.object({
 });
 export type GeminiHookStdoutCommonFields = z.infer<typeof GeminiHookStdoutCommonFieldsSchema>;
 
-/** Broad hook stdout: common fields plus unknown keys (forward-compatible). */
-export const GeminiHookCommandOutputSchema = GeminiHookStdoutCommonFieldsSchema.loose();
+const geminiOutput = GeminiHookStdoutCommonFieldsSchema.loose();
+const geminiReasonIssue = { path: ["reason"], message: "A reason is required when this hook denies the action" };
+function hasDenialReason(output: GeminiHookStdoutCommonFields): boolean {
+  return (output.decision !== "deny" && output.decision !== "block") || Boolean(output.reason?.trim());
+}
+
+export const GeminiToolHookOutputSchema = geminiOutput.refine(hasDenialReason, geminiReasonIssue);
+export const GeminiBeforeAgentHookOutputSchema = GeminiToolHookOutputSchema.refine(
+  output => output.continue !== false || Boolean(output.reason?.trim()),
+  { path: ["reason"], message: "A reason is required when BeforeAgent stops the turn" },
+);
+/** Untagged denials need feedback unless the reply contains explicit model output. */
+export const GeminiHookCommandOutputSchema = geminiOutput.refine(output => hasDenialReason(output) ||
+  (output.hookSpecificOutput !== undefined && ("llm_request" in output.hookSpecificOutput || "llm_response" in output.hookSpecificOutput)),
+  geminiReasonIssue);
 export type GeminiHookCommandOutput = z.infer<typeof GeminiHookCommandOutputSchema>;
 
 /** Parse hook stdin; returns discriminated result or Zod error. */
@@ -382,9 +388,17 @@ export function ParseGeminiHookInput(json: unknown) {
   return GeminiHookEventInputSchema.safeParse(json);
 }
 
-/** Parse hook stdout JSON (after stripping non-JSON pollution — hooks must only emit JSON). */
-export function ParseGeminiHookOutput(json: unknown) {
-  return GeminiHookCommandOutputSchema.safeParse(json);
+/** Pass the event when its decision semantics matter, including reasonless model denials. */
+export function ParseGeminiHookOutput(...args: [json: unknown] | [event: GeminiHookEventName, json: unknown]) {
+  if (args.length === 1) return GeminiHookCommandOutputSchema.safeParse(args[0]);
+  const [event, json] = args;
+  switch (event) {
+    case "BeforeAgent": return GeminiBeforeAgentHookOutputSchema.safeParse(json);
+    case "BeforeTool":
+    case "AfterTool":
+    case "AfterAgent": return GeminiToolHookOutputSchema.safeParse(json);
+    default: return geminiOutput.safeParse(json);
+  }
 }
 
 // Merge / matcher / resolve helpers live in `gemini-hooks-integration.ts` (no re-export here:

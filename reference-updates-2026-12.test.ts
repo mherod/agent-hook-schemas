@@ -5,6 +5,8 @@ import * as codex from "./codex.ts";
 import * as agents from "./codex-agents.ts";
 import * as copilot from "./copilot.ts";
 import * as cursor from "./cursor.ts";
+import * as gemini from "./gemini.ts";
+import * as gi from "./gemini-hooks-integration.ts";
 import * as ant from "./antigravity.ts";
 import * as ai from "./antigravity-hooks-integration.ts";
 
@@ -240,6 +242,56 @@ describe("Cursor and Grok Build Agents Window", () => {
       expect(cursor.CursorCloudHooksFileSchema.safeParse(config).success).toBe(!editor.has(event) && !worker.has(event));
       expect(cursor.CursorSelfHostedHooksFileSchema.safeParse(config).success).toBe(!editor.has(event));
     }
+  });
+});
+
+describe("Gemini released hook contracts", () => {
+  test("preserves tool-defined JSON and validates MCP transport metadata", () => {
+    const args = { command: 42, description: ["type owned by the tool"], nested: { flag: false } };
+    const metadata = { server_name: "custom", tool_name: "run", command: "serve", args: ["--stdio"], cwd: "/project" };
+    for (const hook_event_name of ["BeforeTool", "AfterTool"]) {
+      const input = { hook_event_name, tool_name: "mcp__custom__run", tool_input: args, mcp_context: metadata };
+      expect(gemini.ParseGeminiHookInput(input).data?.tool_input).toEqual(args);
+      expect(gemini.ParseGeminiHookInput({ ...input, mcp_context: { ...metadata, args: [5] } }).success).toBe(false);
+      expect(gemini.ParseGeminiHookInput({ ...input, tool_input: [] }).success).toBe(false);
+    }
+  });
+
+  test("matches the tagged planner's context, literal fallback, deduplication and serial mode", () => {
+    expect(gi.geminiMatcherMatches("BeforeTool", " read_.*  ", "read_file")).toBe(true);
+    expect(gi.geminiMatcherMatches("AfterTool", " a[ ", "a[")).toBe(true);
+    expect(gi.geminiMatcherMatches("AfterTool", "a[", "other")).toBe(false);
+    expect(gi.geminiMatcherMatches("SessionStart", " startup ", "startup")).toBe(true);
+    expect(gi.geminiMatcherMatches("BeforeAgent", "unused", "the prompt")).toBe(true);
+    expect(gi.geminiMatcherMatches("BeforeTool", "unused", "")).toBe(true);
+    const named = { ...command, name: "separate" };
+    const config = { BeforeTool: [
+      { hooks: [command] }, { sequential: true, hooks: [{ ...command, timeout: 1200 }] }, { hooks: [] },
+    ] };
+    expect(gi.resolveMatchingGeminiHandlerGroups(config, "BeforeTool", "read_file")).toEqual([{ sequential: false, handlers: [command] }]);
+    const extended = { BeforeTool: [...config.BeforeTool, { sequential: true, hooks: [named] }] };
+    expect(gi.resolveMatchingGeminiHandlers(extended, "BeforeTool", "read_file")).toEqual([command, named]);
+    expect(gi.resolveMatchingGeminiHandlerGroups(extended, "BeforeTool", "read_file")).toEqual([
+      { sequential: true, handlers: [command] }, { sequential: true, handlers: [named] },
+    ]);
+  });
+
+  test("validates feedback for tool and agent denials and honors model-specific decisions", () => {
+    for (const decision of ["block", "deny"]) {
+      expect(gemini.ParseGeminiHookOutput({ decision }).success).toBe(false);
+      for (const event of ["BeforeTool", "AfterTool", "BeforeAgent", "AfterAgent"] as const) {
+        expect(gemini.ParseGeminiHookOutput(event, { decision }).success).toBe(false);
+        expect(gemini.ParseGeminiHookOutput(event, { decision, reason: "Please check the request" }).success).toBe(true);
+      }
+      expect(gemini.ParseGeminiHookOutput("BeforeModel", { decision }).success).toBe(true);
+      expect(gemini.ParseGeminiHookOutput({ decision, hookSpecificOutput: { llm_response: {} } }).success).toBe(true);
+    }
+    expect(gemini.ParseGeminiHookOutput("BeforeAgent", { continue: false }).success).toBe(false);
+    expect(gemini.ParseGeminiHookOutput("BeforeAgent", { continue: false, reason: "Paused" }).success).toBe(true);
+    expect(gemini.ParseGeminiHookOutput("AfterTool", { continue: false }).success).toBe(true);
+    const hooksConfig = { enabled: true, disabled: ["notify"], notifications: false };
+    expect(gi.parseGeminiSettings({ hooksConfig })).toEqual({ ok: true, settings: { hooksConfig } });
+    expect(gi.parseGeminiSettings({ hooksConfig: { disabled: "notify" } }).ok).toBe(false);
   });
 });
 
