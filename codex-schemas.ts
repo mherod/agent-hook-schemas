@@ -82,6 +82,16 @@ export type CodexToolInput = z.infer<typeof CodexToolInputSchema>;
 
 const codexAgentContextFields = { agent_id: OptionalStringField, agent_type: OptionalStringField };
 
+// rust-v0.179.0: only tool and stop hooks report roots. Preserve omission of
+// tool_target_is_remote (unknown filesystem) separately from false (shared).
+const workspaceRoots = z.array(z.string()).optional();
+const codexToolContextFields = {
+  parent_tool_use_id: OptionalStringField,
+  tool_target_is_remote: OptionalBooleanField,
+  workspace_cwd: OptionalStringField,
+  workspace_roots: workspaceRoots,
+};
+
 /**
  * `permission_mode` on Codex hook stdin (SessionStart, Stop, PreToolUse, UserPromptSubmit, …). Excludes Claude-only `auto`
  * (OpenAI Codex JSON Schema).
@@ -120,10 +130,13 @@ export type CodexSessionStartInput = z.infer<typeof CodexSessionStartInputSchema
 export const CodexPreToolUseInputSchema = z
   .object({
     ...codexAgentContextFields,
+    ...codexToolContextFields,
     cwd: z.string().optional(),
     hook_event_name: z.literal("PreToolUse"),
     model: z.string().optional(),
     permission_mode: CodexHookPermissionModeSchema.optional(),
+    /** A recorded review does not execute the tool or produce a PostToolUse. */
+    review_only: OptionalBooleanField,
     session_id: z.string().optional(),
     tool_input: CodexToolInputSchema.optional(),
     tool_name: OptionalToolNameField,
@@ -188,6 +201,7 @@ export type CodexPermissionRequestInput = z.infer<typeof CodexPermissionRequestI
 export const CodexPostToolUseInputSchema = z
   .object({
     ...codexAgentContextFields,
+    ...codexToolContextFields,
     cwd: z.string().optional(),
     hook_event_name: z.literal("PostToolUse"),
     model: z.string().optional(),
@@ -241,6 +255,7 @@ export const CodexStopInputSchema = z
     stop_hook_active: OptionalBooleanField,
     transcript_path: CodexNullableStringSchema.optional(),
     turn_id: z.string().optional(),
+    workspace_roots: workspaceRoots,
   })
   .loose();
 export type CodexStopInput = z.infer<typeof CodexStopInputSchema>;
@@ -323,6 +338,7 @@ export const CodexSubagentStopInputSchema = z
     stop_hook_active: OptionalBooleanField,
     transcript_path: CodexNullableStringSchema.optional(),
     turn_id: z.string().optional(),
+    workspace_roots: workspaceRoots,
   })
   .loose();
 export type CodexSubagentStopInput = z.infer<typeof CodexSubagentStopInputSchema>;
@@ -413,7 +429,8 @@ export type CodexHookEventInput = z.infer<typeof CodexHookEventInputSchema>;
  * Official OpenAI Codex fields:
  * - `type`: handler type (`"command"`)
  * - `command`: command line string to execute
- * - `commandWindows`: optional Windows-specific command override
+ * - `commandWindows`: optional Windows-specific command override (also `command_windows` in TOML)
+ * - `includeWorkspaceRoots`: opt in to workspace_roots on tool and stop events
  * - `timeout`: timeout in seconds (default 600s)
  * - `async`: boolean flag to run handler in the background without blocking
  * - `statusMessage`: optional message displayed while the handler runs
@@ -433,7 +450,9 @@ export const CodexCommandHookHandlerSchema = z.object({
   onFailure: HookFailurePolicySchema.optional(),
   command: z.string(),
   commandWindows: OptionalStringField,
-  timeout: OptionalNumberField,
+  command_windows: OptionalStringField,
+  includeWorkspaceRoots: OptionalBooleanField,
+  timeout: z.int().nonnegative().optional(),
   /** @deprecated Compatibility alias for `timeout`. Use `timeout` instead. */
   timeoutSec: OptionalNumberField,
   async: OptionalBooleanField,
@@ -456,7 +475,8 @@ export const CodexMcpToolHookHandlerSchema = z.object({
   server: z.string(),
   tool: z.string(),
   input: JsonObjectSchema.optional(),
-  timeout: OptionalNumberField,
+  includeWorkspaceRoots: OptionalBooleanField,
+  timeout: z.int().nonnegative().optional(),
   statusMessage: OptionalStringField,
 });
 export type CodexMcpToolHookHandler = z.infer<typeof CodexMcpToolHookHandlerSchema>;
@@ -479,7 +499,15 @@ export type CodexMatcherGroup = z.infer<typeof CodexMatcherGroupSchema>;
 
 const CodexMatcherGroupListSchema = z.array(CodexMatcherGroupSchema);
 
-/** Subset of hook events Codex loads from `hooks.json`. */
+/** Per-registration state in decoded config.toml. Only the host can verify trust. */
+export const CodexHookStateSchema = z.object({
+  enabled: OptionalBooleanField,
+  trusted_hash: OptionalStringField,
+  trusted_content_hash: OptionalStringField,
+}).loose();
+export type CodexHookState = z.infer<typeof CodexHookStateSchema>;
+
+/** Event registrations and decoded TOML hook settings. */
 export const CodexHooksConfigSchema = z
   .object({
     SessionStart: CodexMatcherGroupListSchema,
@@ -501,6 +529,7 @@ export const CodexHooksConfigSchema = z
   .extend({
     managed_dir: z.string().optional(),
     windows_managed_dir: z.string().optional(),
+    state: z.record(z.string(), CodexHookStateSchema).optional(),
   }).superRefine((config, ctx) => {
     for (const [groupIndex, group] of (config.SessionEnd ?? []).entries()) {
       for (const [index, handler] of group.hooks.entries()) {

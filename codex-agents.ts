@@ -1,9 +1,9 @@
 import { z } from "zod";
 
 /**
- * Codex collaboration contracts from rust-v0.174.0. V1 and V2 are distinct
+ * Codex collaboration contracts through rust-v0.179.0. V1 and V2 are distinct
  * interfaces selected by the host; a parsed shape does not imply availability.
- * https://github.com/openai/codex/blob/rust-v0.174.0/codex-rs/core/src/tools/handlers/multi_agents_spec.rs
+ * https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/core/src/tools/handlers/multi_agents_spec.rs
  * Objects stay loose for compatibility with captured and future host extensions.
  */
 export const CodexCollaborationV1ToolNameSchema = z.enum([
@@ -76,6 +76,8 @@ export const CodexSpawnAgentV2ToolInputSchema = z.object({
   message: NonemptyMessageSchema,
   agent_type: z.string().optional(),
   fork_turns: CodexForkTurnsSchema.optional(),
+  /** If exposed by the host, [] selects no environments. Omission inherits. */
+  environment_ids: z.array(z.string()).optional(),
   service_tier: z.string().optional(),
   // Hosts may hide these options; presence here does not grant an override.
   model: z.string().optional(),

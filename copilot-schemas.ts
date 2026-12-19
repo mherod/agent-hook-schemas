@@ -118,6 +118,8 @@ export const CopilotMatcherEvents: ReadonlySet<string> = new Set([
 ]);
 
 const CopilotPromptEvents = new Set<string>(["SessionStart", "sessionStart"]);
+/** Only these PascalCase registrations use Claude tool aliases and wildcards. */
+export const CopilotClaudeMatcherEvents: ReadonlySet<string> = new Set(["PreToolUse", "PermissionRequest"]);
 const CopilotPermissionSensitiveHttpEvents = new Set<string>([
   "PermissionRequest",
   "PreToolUse",
@@ -261,7 +263,7 @@ export const CopilotHooksConfigSchema = z
           });
         }
         if (handler.matcher !== undefined && CopilotMatcherEvents.has(event)) {
-          if (event === "PreToolUse" && (handler.matcher === "*" || handler.matcher === "**")) continue;
+          if (CopilotClaudeMatcherEvents.has(event) && (handler.matcher === "*" || handler.matcher === "**")) continue;
           try {
             new RegExp(`^(?:${handler.matcher})$`);
           } catch {
@@ -287,6 +289,11 @@ export type CopilotHooksFile = z.infer<typeof CopilotHooksFileSchema>;
 export const CopilotSettingsHooksFragmentSchema = z
   .object({
     disableAllHooks: OptionalBooleanField,
+    allowManagedHooksOnly: OptionalBooleanField,
+    strictPluginOnlyCustomization: z.union([
+      z.boolean(),
+      z.array(z.enum(["skills", "agents", "hooks", "mcp", "extensions"])),
+    ]).optional(),
     hooks: CopilotHooksConfigSchema.optional(),
   })
   .loose();

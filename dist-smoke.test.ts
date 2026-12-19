@@ -98,6 +98,14 @@ describe("dist bundle smoke test", () => {
     }
     expect(claude.HookEventNameSchema.parse("PreSkillShellCommand")).toBe("PreSkillShellCommand");
     expect(claude.ClaudeSdkHookEventNameSchema.parse("Interrupt")).toBe("Interrupt");
+    const interrupts = { Interrupt: [{ matcher: "user", hooks: [command] }] };
+    expect(claude.HooksConfigSchema.parse(interrupts)).toEqual(interrupts);
+    expect(root.ParseHookInput({ hook_event_name: "Interrupt", source: "user", reason: "stop" }).success).toBe(true);
+    const optIn = { ...command, includeWorkspaceRoots: true };
+    expect(codex.CodexHookHandlerSchema.parse(optIn)).toEqual(optIn);
+    expect(root.ParseCodexHookInput({ hook_event_name: "Stop", workspace_roots: [null] }).success).toBe(false);
+    const alias = { ...command, matcher: "Edit" };
+    expect(copilot.resolveMatchingCopilotHandlers({ PermissionRequest: [alias] }, "PermissionRequest", "apply_patch")).toEqual([alias]);
     for (const event of ["PreModelRequest", "PostModelRequest"] as const) {
       expect(codex.CodexHooksFileSchema.parse({ hooks: { [event]: [{ hooks: [command] }] } }).hooks[event])
         .toEqual([{ hooks: [command] }]);
@@ -109,6 +117,8 @@ describe("dist bundle smoke test", () => {
     expect(gemini.ParseGeminiHookOutput("BeforeModel", { decision: "deny" }).success).toBe(true);
     const welcome = { injectSteps: [{ userMessage: "Ready" }] };
     expect(antigravity.ParseAntigravityHookOutput("SessionStart", welcome).data).toEqual(welcome);
+    expect(antigravity.ParseAntigravityHookOutput("PreToolUse", {}).data).toEqual({ decision: "allow" });
+    expect(root.ParseAntigravityHookOutput("PostToolUse", { overwriteResult: null }).success).toBe(false);
     expect(antigravity.ParseAntigravityToolArgs("read_file", { Path: 7 }).success).toBe(false);
   });
 

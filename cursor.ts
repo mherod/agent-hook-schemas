@@ -440,15 +440,18 @@ export function ParseCursorHooksFile(json: unknown) { return CursorHooksFileSche
 export const CursorPermissionDecisionSchema = z.enum(["allow", "deny", "ask"]);
 export type CursorPermissionDecision = z.infer<typeof CursorPermissionDecisionSchema>;
 
-export const CursorBeforeShellExecutionStdoutSchema = z.object({
+export const CursorBeforeMCPExecutionStdoutSchema = z.object({
   permission: CursorPermissionDecisionSchema.optional(),
   user_message: OptionalStringField,
   agent_message: OptionalStringField,
 }).strict();
+export type CursorBeforeMCPExecutionStdout = z.infer<typeof CursorBeforeMCPExecutionStdoutSchema>;
+export const CursorBeforeShellExecutionStdoutSchema = CursorBeforeMCPExecutionStdoutSchema.extend({
+  // Present in the shell example. Only permission conveys the decision.
+  continue: OptionalBooleanField,
+});
 export type CursorBeforeShellExecutionStdout = z.infer<typeof CursorBeforeShellExecutionStdoutSchema>;
-export const CursorBeforeMCPExecutionStdoutSchema = CursorBeforeShellExecutionStdoutSchema;
-export type CursorBeforeMCPExecutionStdout = CursorBeforeShellExecutionStdout;
-export const CursorPreToolUseStdoutSchema = CursorBeforeShellExecutionStdoutSchema.extend({
+export const CursorPreToolUseStdoutSchema = CursorBeforeMCPExecutionStdoutSchema.extend({
   updated_input: JsonObjectSchema.optional(),
 });
 export type CursorPreToolUseStdout = z.infer<typeof CursorPreToolUseStdoutSchema>;

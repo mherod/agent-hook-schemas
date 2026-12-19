@@ -23,6 +23,7 @@ describe("Claude event routing", () => {
     SubagentStart: ["agent_type", "reviewer"], SubagentStop: ["agent_type", "reviewer"],
     TaskCreated: ["task_subject", "Test"], TaskCompleted: ["task_subject", "Test"],
     Stop: ["last_assistant_message", "Done"], StopFailure: ["error", "rate_limit"],
+    Interrupt: ["source", "user"],
     TeammateIdle: ["teammate_name", "reviewer"], ConfigChange: ["source", "user_settings"],
     CwdChanged: ["new_cwd", "/repo"], FileChanged: ["file_path", "/repo/file.ts"],
     WorktreeCreate: ["name", "review"], WorktreeRemove: ["worktree_path", "/repo/tree"],
@@ -40,6 +41,7 @@ describe("Claude event routing", () => {
       const input = ParseHookInput({ hook_event_name: event,
         ...(field ? { [field]: subject } : {}),
         ...(toolEvent ? { tool_input: { command: "git status" } } : {}),
+        ...(event === "Interrupt" ? { reason: "stop" } : {}),
         ...(event === "PreSkillShellCommand" ? { tool_use_id: "id", command_name: "review", invoked_by: "user" } : {}),
       });
       if (!input.success) throw input.error;
@@ -53,6 +55,7 @@ describe("Claude event routing", () => {
   test("unknown parsed events safely produce no handlers", () => {
     const input = ParseHookInput({ hook_event_name: "FutureEvent", future: true });
     if (!input.success) throw input.error;
+    expect(claudeResolutionContextFromInput(input.data)).toEqual({ subject: "FutureEvent" });
     expect(resolveMatchingClaudeHandlersFromInput({}, input.data)).toEqual([]);
   });
 

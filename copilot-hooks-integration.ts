@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  CopilotClaudeMatcherEvents,
   CopilotHookEventNameSchema,
   CopilotHooksFileSchema,
   CopilotMatcherEvents,
@@ -74,8 +75,7 @@ const COPILOT_CLAUDE_TOOL_NAMES = new Map([
   ["update_todo", "TodoWrite"], ["task", "Agent"],
 ]);
 
-/** PascalCase PreToolUse alone uses Claude aliases and wildcard semantics. */
-function copilotClaudePreToolMatcherMatches(matcher: string | undefined, subject: string): boolean {
+function copilotClaudeToolMatcherMatches(matcher: string | undefined, subject: string): boolean {
   if (!matcher || matcher === "*" || matcher === "**") return true;
   const canonical = COPILOT_CLAUDE_TOOL_NAMES.get(subject) ?? subject;
   if (/^[\w-]+(?:\|[\w-]+)*$/.test(matcher)) {
@@ -107,8 +107,8 @@ export function resolveMatchingCopilotHandlers(
   const handlers = config[event];
   if (!handlers?.length) return [];
   if (!CopilotMatcherEvents.has(event)) return handlers;
-  if (event === "PreToolUse") {
-    return handlers.filter((handler) => copilotClaudePreToolMatcherMatches(handler.matcher, subject));
+  if (CopilotClaudeMatcherEvents.has(event)) {
+    return handlers.filter((handler) => copilotClaudeToolMatcherMatches(handler.matcher, subject));
   }
   return handlers.filter((handler) => copilotMatcherMatches(handler.matcher, subject));
 }

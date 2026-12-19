@@ -36,17 +36,101 @@ describe("Claude Code release contracts", () => {
     expect(claude.McpServerProvenanceSchema.safeParse({ name: "tools", source: "sdk", built_in: false }).success).toBe(false);
   });
 
-  test("distinguishes SDK interrupts from command-hook registrations", () => {
-    expect(claude.HookEventNameSchema.options).toHaveLength(34);
-    expect(claude.ClaudeSdkHookEventNameSchema.options).toHaveLength(35);
-    expect(claude.ClaudeSdkHookEventNameSchema.parse("Interrupt")).toBe("Interrupt");
-    expect(claude.HookEventNameSchema.safeParse("Interrupt").success).toBe(false);
-    const interrupt = claude.ParseHookInput({ hook_event_name: "Interrupt", source: "user", reason: "stop", via: "client" });
-    if (!interrupt.success) throw interrupt.error;
-    const config = { Stop: [group], Interrupt: [group] };
-    expect(ci.resolveMatchingClaudeHandlersFromInput(config, interrupt.data)).toEqual([]);
-    expect(ci.claudeResolutionContextFromInput(interrupt.data).subject).toBe("Interrupt");
-    expect(claude.ParseHookInput({ hook_event_name: "Interrupt", source: "user", reason: "invalid" }).success).toBe(false);
+  test("registers Interrupt once in both CLI settings and the SDK and matches its source", () => {
+    expect(claude.HookEventNameSchema.options).toHaveLength(35);
+    expect(claude.ClaudeSdkHookEventNameSchema.options).toEqual(claude.HookEventNameSchema.options);
+    expect(claude.ClaudeSdkInterruptInputSchema).toBe(claude.InterruptInputSchema);
+    const hooks = { Stop: [group], Interrupt: [
+      { ...group, matcher: "user" }, { matcher: "session|system", hooks: [mcp] },
+    ] };
+    expect(claude.ClaudeSettingsHooksSchema.parse({ hooks })).toEqual({ hooks });
+    const merged = ci.mergeClaudeHooksFiles([{ hooks }]);
+    if (!merged.ok) throw merged.error;
+    for (const source of ["user", "session", "system"]) {
+      const interrupt = claude.ParseHookInput({ hook_event_name: "Interrupt", source, reason: "stop", via: "client" });
+      if (!interrupt.success) throw interrupt.error;
+      expect(ci.claudeResolutionContextFromInput(interrupt.data)).toEqual({ subject: source });
+      expect(ci.resolveMatchingClaudeHandlersFromInput(merged.config, interrupt.data)).toEqual(source === "user" ? [command] : [mcp]);
+    }
+    const input = { hook_event_name: "Interrupt", source: "user", reason: "rewind", via: "terminal" };
+    for (const field of [{ reason: "invalid" }, { source: 3 }, { via: null }, { reason: undefined }]) {
+      expect(claude.ParseHookInput({ ...input, ...field }).success).toBe(false);
+    }
+    expect(ci.effectiveClaudeHandlerTimeoutSec(command, "Interrupt")).toBe(30);
+    expect(ci.effectiveClaudeHandlerTimeoutSec({ async: true }, "Interrupt")).toBe(30);
+    expect(ci.effectiveClaudeHandlerTimeoutSec({ async: true, timeout: 4 }, "Interrupt")).toBe(4);
+    expect(ci.effectiveClaudeHandlerTimeoutSec({ asyncRewake: true }, "Interrupt")).toBe(30);
+  });
+
+  test("validates managed settings separately from hook file registrations", () => {
+    for (const schema of [claude.ClaudeSettingsSchema, claude.ClaudeSettingsFragmentSchema, copilot.CopilotSettingsSchema]) {
+      const restrictions: claude.ClaudeSettings["strictPluginOnlyCustomization"][] = [true, ["skills", "hooks"]];
+      for (const strictPluginOnlyCustomization of restrictions) {
+        const policy = { allowManagedHooksOnly: true, strictPluginOnlyCustomization };
+        expect(schema.parse(policy)).toEqual(policy);
+      }
+      expect(schema.safeParse({ allowManagedHooksOnly: "yes" }).success).toBe(false);
+      expect(schema.safeParse({ strictPluginOnlyCustomization: [false] }).success).toBe(false);
+    }
+    for (const strictPluginOnlyCustomization of [false, ["extensions"]]) {
+      expect(copilot.CopilotSettingsSchema.safeParse({ strictPluginOnlyCustomization }).success).toBe(true);
+      expect(claude.ClaudeSettingsSchema.safeParse({ strictPluginOnlyCustomization }).success).toBe(false);
+    }
+  });
+
+  test("preserves HTTP allowlists, including explicit empty arrays, when merging settings", () => {
+    const urls = ["https://example.test/*"];
+    const result = ci.mergeClaudeSettings([
+      { allowedHttpHookUrls: urls, httpHookAllowedEnvVars: [] },
+      { allowedHttpHookUrls: ["https://other.test/*"] },
+    ]);
+    if (!result.ok) throw result.error;
+    expect(result.settings.allowedHttpHookUrls).toEqual([...urls, "https://other.test/*"]);
+    expect(result.settings.httpHookAllowedEnvVars).toEqual([]);
+    expect(urls).toHaveLength(1);
+    const absent = ci.mergeClaudeSettings([{}]);
+    if (!absent.ok) throw absent.error;
+    expect(absent.settings).not.toHaveProperty("allowedHttpHookUrls");
+    expect(absent.settings).not.toHaveProperty("httpHookAllowedEnvVars");
+    for (const field of [{ allowedHttpHookUrls: "*" }, { httpHookAllowedEnvVars: [1] }]) {
+      expect(ci.mergeClaudeSettings([{}, field])).toMatchObject({ ok: false, index: 1 });
+      expect(ci.mergeClaudeHooksFiles([field]).ok).toBe(false);
+    }
+  });
+
+  test("types SDK model context and image or document metadata on prompts", () => {
+    const context = { model: "claude", context_window: { context_window_size: 200000, future: true } };
+    const input = { hook_event_name: "UserPromptSubmit" as const, prompt: "", ...context, attachments: [
+      { type: "image", media_type: "image/png", file_path: "/tmp/screenshot.png" },
+      { type: "document", extra: true }, { type: "future" },
+    ] };
+    expectTypeOf<claude.StopInput["model"]>().toEqualTypeOf<string | undefined>();
+    expect(claude.UserPromptSubmitInputSchema.parse(input)).toEqual(input);
+    expect(claude.StopInputSchema.parse({ hook_event_name: "Stop", ...context }).context_window?.context_window_size).toBe(200000);
+    for (const field of [{ model: 4 }, { context_window: { context_window_size: "many" } },
+      { attachments: [{}] }, { attachments: [{ type: "image", media_type: false }] }, { attachments: "photo" }]) {
+      expect(claude.ParseHookInput({ ...input, ...field }).success).toBe(false);
+    }
+    for (const type of ["auth_storage_failure", "plugin_notification"] as const) {
+      expect(claude.NotificationTypeSchema.parse(type)).toBe(type);
+    }
+    expect(claude.StopFailureErrorSchema.parse("cloud_credential_error")).toBe("cloud_credential_error");
+  });
+
+  test("preserves prompt continuation settings and model-switch context", () => {
+    const prompt = { type: "prompt" as const, prompt: "Review", continueOnBlock: true };
+    const settings = ci.mergeClaudeSettings([{ hooks: { PreToolUse: [{ hooks: [prompt] }] } }]);
+    if (!settings.ok) throw settings.error;
+    expect(settings.settings.hooks.PreToolUse?.[0]?.hooks).toEqual([prompt]);
+    expect(claude.HookHandlerSchema.safeParse({ ...prompt, continueOnBlock: "true" }).success).toBe(false);
+    expect(claude.HookHandlerSchema.parse({ ...prompt, type: "agent" })).not.toHaveProperty("continueOnBlock");
+    const output = { hookSpecificOutput: { hookEventName: "PostModelSwitch", additionalContext: "Brief answers" } } as const;
+    expect(claude.HookCommandOutputSchema.parse(output)).toEqual(output);
+    expect(claude.PostModelSwitchStdoutSchema.parse(output)).toEqual(output);
+    expect(claude.PostModelSwitchStdoutSchema.safeParse({ hookSpecificOutput: { hookEventName: "Stop" } }).success).toBe(false);
+    expect(claude.HookCommandOutputSchema.safeParse({
+      hookSpecificOutput: { ...output.hookSpecificOutput, permissionDecision: "deny" },
+    }).success).toBe(false);
   });
 
   test("resolves only supported handler kinds for every registered event", () => {
@@ -129,6 +213,67 @@ describe("Claude Code release contracts", () => {
 });
 
 describe("Codex released hook contracts", () => {
+  test("retains workspace opt-ins on both executable handler types through resolution", () => {
+    for (const includeWorkspaceRoots of [true, false]) {
+      const handlers = [{ ...command, command_windows: "win.exe", includeWorkspaceRoots }, { ...mcp, includeWorkspaceRoots }];
+      const merged = codex.mergeCodexHooksFiles([{ hooks: { Stop: [{ hooks: handlers }] } }]);
+      if (!merged.ok) throw merged.error;
+      expect(codex.resolveMatchingCodexHandlers(merged.config, "Stop", { subject: "" })).toEqual(handlers);
+    }
+    for (const handler of [command, mcp]) {
+      expect(codex.CodexHookHandlerSchema.parse({ ...handler, timeout: 0 })).not.toHaveProperty("includeWorkspaceRoots");
+      for (const field of [{ includeWorkspaceRoots: 1 }, { timeout: -1 }, { timeout: 0.5 }]) {
+        expect(codex.CodexHookHandlerSchema.safeParse({ ...handler, ...field }).success).toBe(false);
+      }
+    }
+    const state = { "plugin:check": { enabled: false, trusted_hash: "hash", trusted_content_hash: "content" } };
+    expect(codex.CodexHooksConfigSchema.parse({ state })).toEqual({ state });
+    expect(codex.CodexHooksConfigSchema.safeParse({ state: { check: { enabled: 1 } } }).success).toBe(false);
+  });
+
+  test("validates workspace roots on tool and stop events without requiring them in older captures", () => {
+    expectTypeOf<codex.CodexStopInput["workspace_roots"]>().toEqualTypeOf<string[] | undefined>();
+    expectTypeOf<codex.CodexSubagentStopInput["workspace_roots"]>().toEqualTypeOf<string[] | undefined>();
+    for (const hook_event_name of ["PreToolUse", "PostToolUse", "Stop", "SubagentStop"] as const) {
+      const input = { hook_event_name, workspace_roots: ["/app", "/lib"], future: true };
+      expect(codex.ParseCodexHookInput(input)).toEqual({ success: true, data: input });
+      expect(codex.ParseCodexHookInput({ hook_event_name, workspace_roots: [] }).data).toEqual({ hook_event_name, workspace_roots: [] });
+      expect(codex.ParseCodexHookInput({ hook_event_name }).success).toBe(true);
+      expect(codex.ParseCodexHookInput({ ...input, workspace_roots: ["/app", null] }).success).toBe(false);
+    }
+  });
+
+  test("keeps intercepted tool metadata, including the distinction between local and unknown", () => {
+    expectTypeOf<codex.CodexPreToolUseInput["review_only"]>().toEqualTypeOf<boolean | undefined>();
+    expectTypeOf<codex.CodexPostToolUseInput["parent_tool_use_id"]>().toEqualTypeOf<string | undefined>();
+    for (const hook_event_name of ["PreToolUse", "PostToolUse"] as const) {
+      const input = { hook_event_name, tool_name: "apply_patch", tool_use_id: "patch",
+        parent_tool_use_id: "shell", cwd: "/app/src", workspace_cwd: "/app" };
+      expect(codex.ParseCodexHookInput(input)).toEqual({ success: true, data: input });
+      for (const tool_target_is_remote of [false, true]) {
+        const call = { ...input, tool_target_is_remote };
+        expect(codex.ParseCodexHookInput(call)).toEqual({ success: true, data: call });
+      }
+      for (const field of [{ parent_tool_use_id: 1 }, { workspace_cwd: [] }, { tool_target_is_remote: "true" }]) {
+        expect(codex.ParseCodexHookInput({ ...input, ...field }).success).toBe(false);
+      }
+    }
+    expect(codex.CodexPreToolUseInputSchema.parse({ hook_event_name: "PreToolUse", review_only: true }).review_only).toBe(true);
+    expect(codex.ParseCodexHookInput({ hook_event_name: "PreToolUse", review_only: 1 }).success).toBe(false);
+    expect(codex.CodexPostToolUseInputSchema.shape).not.toHaveProperty("review_only");
+  });
+
+  test("V2 spawn distinguishes inherited, restricted and empty environment lists", () => {
+    const input = { task_name: "review", message: "Check" };
+    expect(agents.CodexSpawnAgentV2ToolInputSchema.parse(input)).toEqual(input);
+    for (const environment_ids of [[], ["local", "worker"]]) {
+      const call = { tool_name: "spawn_agent" as const, tool_input: { ...input, environment_ids } };
+      expect(agents.ParseCodexCollaborationV2ToolInput(call)).toEqual({ success: true, data: call });
+    }
+    expect(agents.CodexSpawnAgentV2ToolInputSchema.safeParse({ ...input, environment_ids: [1] }).success).toBe(false);
+    expect(agents.CodexSpawnAgentV1ToolInputSchema.shape).not.toHaveProperty("environment_ids");
+  });
+
   test("retains skipped compatibility entries while resolving executable siblings and tool aliases", () => {
     const capped = { ...mcp, additionalContextLimit: 32 };
     const entries = [{ type: "prompt" as const, prompt: "Review" }, command, { type: "agent" as const }, capped];
@@ -185,6 +330,25 @@ describe("Codex released hook contracts", () => {
 });
 
 describe("Copilot input, output and registration compatibility", () => {
+  test("PascalCase PermissionRequest resolves Claude matchers, including directory entries", () => {
+    const handlers = ["*", "**", "Edit|Write", "Edi.", "apply_patch", "Bash", "["]
+      .map(matcher => ({ ...command, matcher }));
+    const loaded = copilot.parseCopilotHooksDirectoryFile({ version: 1, hooks: { PermissionRequest: handlers } });
+    if (!loaded.ok) throw loaded.error;
+    expect(loaded.diagnostics.map(issue => issue.index)).toEqual([6]);
+    const config = loaded.file.hooks;
+    const input = copilot.CopilotVSCodePermissionRequestInputSchema.parse({
+      hook_event_name: "PermissionRequest", tool_name: "apply_patch",
+    });
+    expect(copilot.resolveMatchingCopilotHandlersFromInput(config, input)).toEqual(handlers.slice(0, 5));
+    expect(copilot.CopilotHooksConfigSchema.safeParse({ permissionRequest: handlers.slice(0, 2) }).success).toBe(false);
+    expect(copilot.resolveMatchingCopilotHandlers({ permissionRequest: handlers }, "permissionRequest", "apply_patch"))
+      .toEqual([handlers[4]!]);
+    expect(copilot.CopilotHooksConfigSchema.safeParse({
+      PermissionRequest: [{ type: "http", url: "http://example.test", matcher: "*" }],
+    }).success).toBe(false);
+  });
+
   test("subagent output can replace a response while root Stop retains its own contract", () => {
     const rewrite = { modifiedResponse: "redacted", decision: "allow" as const };
     expect(copilot.CopilotSubagentStopStdoutSchema.parse(rewrite)).toEqual(rewrite);
@@ -241,6 +405,15 @@ describe("Copilot input, output and registration compatibility", () => {
 });
 
 describe("Cursor and Grok Build Agents Window", () => {
+  test("accepts the shell example's continue flag only on the shell reply", () => {
+    const shell = { continue: true, permission: "ask" as const, user_message: "Confirm this command" };
+    expect(cursor.ParseCursorHookOutput("beforeShellExecution", shell).data).toEqual(shell);
+    expect(cursor.ParseCursorHookOutput("beforeShellExecution", { ...shell, continue: 1 }).success).toBe(false);
+    expect(cursor.ParseCursorHookOutput("beforeShellExecution", { ...shell, updated_input: {} }).success).toBe(false);
+    expect(cursor.ParseCursorHookOutput("beforeMCPExecution", shell).success).toBe(false);
+    expect(cursor.ParseCursorHookOutput("preToolUse", shell).success).toBe(false);
+  });
+
   test("checks version and tool-failure recovery through the public parsers", () => {
     expect(cursor.ParseCursorHooksFile({ hooks: {} }).success).toBe(false);
     expect(cursor.ParseCursorHooksFile({ version: 1, hooks: {} }).success).toBe(true);
@@ -341,9 +514,36 @@ describe("Antigravity file, MCP and decision contracts", () => {
     expect(ant.ParseAntigravityToolArgs("schedule", { Prompt: "check", ExactTiming: 1 }).success).toBe(false);
   });
 
-  test("requires pre-tool decisions, validates injected messages and matches full tool names", () => {
+  test("defaults omitted pre-tool decisions and validates explicit decisions", () => {
     expect(ant.ParseAntigravityHookOutput("PreToolUse", { decision: "auto_approve" }).success).toBe(true);
-    expect(ant.ParseAntigravityHookOutput("PreToolUse", {}).success).toBe(false);
+    for (const reply of [{}, { reason: "No change" }, { overwrite: { Path: "file" } }]) {
+      expect(ant.ParseAntigravityHookOutput("PreToolUse", reply).data).toEqual({ ...reply, decision: "allow" });
+    }
+    for (const decision of ["approve", "", null, false]) {
+      expect(ant.ParseAntigravityHookOutput("PreToolUse", { decision }).success).toBe(false);
+    }
+  });
+
+  test("types the root conversation, post-tool text and stop continuation state", () => {
+    expectTypeOf<ant.AntigravityHookInputBase["rootConversationId"]>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<ant.AntigravityPostToolUseInput["result"]>().toEqualTypeOf<string | undefined>();
+    expectTypeOf<ant.AntigravityStopInput["continuationActive"]>().toEqualTypeOf<boolean | undefined>();
+    for (const event of ant.AntigravityHookEventNameSchema.options) {
+      const input = { conversationId: "child", rootConversationId: "root", hookEventName: event };
+      expect(ant.ParseAntigravityHookInput(event, input).data?.rootConversationId).toBe("root");
+      expect(ant.ParseAntigravityHookInput(event, { ...input, rootConversationId: 1 }).success).toBe(false);
+    }
+    for (const result of ["", "redacted"]) {
+      expect(ant.ParseAntigravityHookInput("PostToolUse", { result }).data?.result).toBe(result);
+      expect(ant.ParseAntigravityHookOutput("PostToolUse", { overwriteResult: result }).data).toEqual({ overwriteResult: result });
+    }
+    expect(ant.ParseAntigravityHookInput("PostToolUse", { result: {} }).success).toBe(false);
+    expect(ant.ParseAntigravityHookOutput("PostToolUse", { overwriteResult: null }).success).toBe(false);
+    expect(ant.ParseAntigravityHookInput("Stop", { continuationActive: false }).data?.continuationActive).toBe(false);
+    expect(ant.ParseAntigravityHookInput("Stop", { continuationActive: 1 }).success).toBe(false);
+  });
+
+  test("validates injected messages and matches full tool names", () => {
     expect(ant.ParseAntigravityHookOutput("PreInvocation", { terminationBehavior: "terminate", injectSteps: [{ errorMessage: { userMessage: "failed" } }] }).success).toBe(true);
     expect(ant.ParseAntigravityHookOutput("PreInvocation", { terminationBehavior: "force_continue" }).success).toBe(false);
     expect(ant.ParseAntigravityHookOutput("PreInvocation", { injectSteps: [{ errorMessage: { userMessage: 7 } }] }).success).toBe(false);

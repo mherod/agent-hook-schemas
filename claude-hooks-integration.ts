@@ -220,6 +220,7 @@ function subjectForClaudeInput(input: HookEventInput): string {
   const i = input as { hook_event_name: HookEventName } & Record<string, unknown>;
   switch (i.hook_event_name) {
     case "SessionStart":
+    case "Interrupt":
       return i.source as string;
     case "Setup":
       return i.trigger as string;
@@ -312,7 +313,8 @@ export function effectiveClaudeSessionEndBudgetSec(
 }
 
 /**
- * Event/type defaults. Infinity denotes async:true without asyncRewake.
+ * Event/type defaults. Interrupt ignores both background options.
+ * Otherwise Infinity denotes async:true without asyncRewake.
  * For SessionEnd, pass the shared settings budget (or explicit environment override
  * in seconds). When omitted, estimate the budget using this handler alone.
  */
@@ -321,6 +323,7 @@ export function effectiveClaudeHandlerTimeoutSec(
   event?: HookEventName,
   sessionEndBudgetSec?: number,
 ): number {
+  if (event === "Interrupt") return handler.timeout ?? 30;
   if ((handler.type === undefined || handler.type === "command") && handler.async && !handler.asyncRewake) return Infinity;
   if (event === "SessionEnd") {
     const budget = sessionEndBudgetSec ?? effectiveClaudeSessionEndBudgetSec([handler]);
@@ -420,7 +423,8 @@ export function evaluateSettingsPermissions(
 // ---------------------------------------------------------------------------
 
 /** Result of merging multiple complete settings layers. */
-export type MergedClaudeSettings = {
+type HttpHookAllowlists = Pick<ClaudeSettings, "allowedHttpHookUrls" | "httpHookAllowedEnvVars">;
+export type MergedClaudeSettings = HttpHookAllowlists & {
   hooks: HooksConfig;
   permissions: SettingsPermissions;
   env: Record<string, string>;
@@ -434,6 +438,8 @@ export type MergedClaudeSettings = {
  *   `disableAllHooks` clearing accumulated hooks at the layer that sets it.
  * - **Permissions** `allow`, `ask`, and `deny` lists concatenate. Later layers can override `defaultMode`.
  * - **Env** vars are shallow-merged (later layers override earlier ones).
+ * - **HTTP hook allowlists** concatenate while preserving an explicit empty list.
+ *   Source restrictions require host provenance and are only validated here.
  */
 export function mergeClaudeSettings(
   files: unknown[],
@@ -447,6 +453,7 @@ export function mergeClaudeSettings(
   const ask: PermissionRuleString[] = [];
   const permissionOptions: SettingsPermissions = {};
   const env: Record<string, string> = {};
+  const http: HttpHookAllowlists = {};
 
   for (let i = 0; i < files.length; i++) {
     const parsed = ClaudeSettingsSchema.safeParse(files[i]);
@@ -460,6 +467,9 @@ export function mergeClaudeSettings(
     }
     if (data.hooks) {
       appendHookEntriesByEvent(hooks, data.hooks, HookEventNameSchema.options);
+    }
+    for (const key of ["allowedHttpHookUrls", "httpHookAllowedEnvVars"] as const) {
+      if (data[key]) (http[key] ??= []).push(...data[key]);
     }
 
     // Permissions
@@ -476,6 +486,7 @@ export function mergeClaudeSettings(
     ok: true,
     settings: {
       hooks,
+      ...http,
       permissions: {
         ...permissionOptions,
         ...(ask.length ? { ask } : {}),

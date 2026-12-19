@@ -81,6 +81,7 @@ export const HookEventNameSchema = z.enum([
   "TaskCompleted",
   "Stop",
   "StopFailure",
+  "Interrupt",
   "TeammateIdle",
   "ConfigChange",
   "CwdChanged",
@@ -103,8 +104,8 @@ export const HookEventNameSchema = z.enum([
  */
 export const HookEventNameInputSchema = HookEventNameSchema.or(z.string());
 export type HookEventName = z.infer<typeof HookEventNameSchema>;
-/** SDK callbacks additionally receive Interrupt. Settings use HookEventNameSchema. */
-export const ClaudeSdkHookEventNameSchema = z.enum([...HookEventNameSchema.options, "Interrupt"]);
+/** CLI settings and TypeScript SDK callbacks now share all 35 event names. */
+export const ClaudeSdkHookEventNameSchema = HookEventNameSchema;
 export type ClaudeSdkHookEventName = z.infer<typeof ClaudeSdkHookEventNameSchema>;
 
 export const SessionStartSourceSchema = z.enum([
@@ -164,6 +165,7 @@ export const NotificationTypeSchema = z.enum([
   "permission_prompt",
   "idle_prompt",
   "auth_success",
+  "auth_storage_failure",
   "elicitation_dialog",
   "elicitation_complete",
   "elicitation_response",
@@ -173,6 +175,7 @@ export const NotificationTypeSchema = z.enum([
   "quota_auto_resume_fired",
   "quota_auto_resume_stale",
   "quota_auto_resume_disabled",
+  "plugin_notification",
 ]);
 
 /**
@@ -206,6 +209,7 @@ export const StopFailureErrorSchema = z.enum([
   "model_not_found",
   "server_error",
   "max_output_tokens",
+  "cloud_credential_error",
   "unknown",
 ]);
 export type StopFailureError = z.infer<typeof StopFailureErrorSchema>;
@@ -235,7 +239,8 @@ export const PermissionDestinationSchema = z.enum([
 export type PermissionDestination = z.infer<typeof PermissionDestinationSchema>;
 
 /**
- * Built-in Claude Code tool names from the tools reference (2026-12-06).
+ * Claude Code tools reference (2026-12-19), including the retired SendFeedback
+ * and TaskOutput names for historical hook payloads.
  * Availability depends on the version, model, provider and session settings. MCP tools use
  * {@link McpToolNamePattern} instead (`mcp__<server>__<tool>`).
  */
@@ -244,6 +249,7 @@ export const ClaudeCodeBuiltinToolNameSchema = z.enum([
   "Artifact",
   "AskUserQuestion",
   "Bash",
+  "CodeHost",
   "CronCreate",
   "CronDelete",
   "CronList",
@@ -260,6 +266,7 @@ export const ClaudeCodeBuiltinToolNameSchema = z.enum([
   "ListPlugins",
   "ListSkills",
   "LSP",
+  "McpEvents",
   "Monitor",
   "NotebookEdit",
   "PowerShell",
@@ -433,6 +440,8 @@ export const HookInputBaseSchema = z
     scratchpad_dir: z.string().optional(),
     permission_mode: PermissionModeInputSchema.optional(),
     effort: HookEffortSchema.optional(),
+    model: z.string().optional(),
+    context_window: z.object({ context_window_size: z.number() }).loose().optional(),
   })
   .extend(AgentHookContextSchema.partial().shape);
 export type HookInputBase = z.infer<typeof HookInputBaseSchema>;
@@ -464,7 +473,6 @@ const TaskTimelinePayloadSchema = z.object({
 
 export const SessionStartInputSchema = hookStdinLoose("SessionStart", {
   source: SessionStartSourceInputSchema.optional(),
-  model: z.string().optional(),
   session_title: z.string().optional(),
   seconds_since_last_response: z.number().optional(),
   context_tokens: z.number().optional(),
@@ -488,8 +496,17 @@ export const InstructionsLoadedInputSchema = hookStdinLoose("InstructionsLoaded"
 });
 export type InstructionsLoadedInput = z.infer<typeof InstructionsLoadedInputSchema>;
 
+/** Images and documents sent with a prompt in Claude Code 2.1.348+. */
+export const UserPromptAttachmentSchema = z.object({
+  type: z.enum(["image", "document"]).or(z.string()),
+  media_type: z.string().optional(),
+  file_path: z.string().optional(),
+}).loose();
+export type UserPromptAttachment = z.infer<typeof UserPromptAttachmentSchema>;
+
 export const UserPromptSubmitInputSchema = hookStdinLoose("UserPromptSubmit", {
   prompt: z.string().optional(),
+  attachments: z.array(UserPromptAttachmentSchema).optional(),
   source: z.enum(["user", "sdk", "system", "loop_wakeup", "schedule_wakeup", "poll_event"]).or(z.string()).optional(),
   session_title: z.string().optional(),
 });
@@ -515,13 +532,15 @@ export const PreSkillShellCommandInputSchema = HookInputBaseSchema.extend({
 }).loose();
 export type PreSkillShellCommandInput = z.infer<typeof PreSkillShellCommandInputSchema>;
 
-export const ClaudeSdkInterruptInputSchema = HookInputBaseSchema.extend({
-  hook_event_name: z.literal("Interrupt"),
+/** CLI settings since 2.1.335 and the TypeScript SDK use the same payload. */
+export const InterruptInputSchema = hookStdinLoose("Interrupt", {
   source: z.enum(["user", "session", "system"]),
   reason: z.enum(["stop", "permission_denied", "rewind", "other"]),
   via: z.enum(["terminal", "client"]).optional(),
-}).loose();
-export type ClaudeSdkInterruptInput = z.infer<typeof ClaudeSdkInterruptInputSchema>;
+});
+export type InterruptInput = z.infer<typeof InterruptInputSchema>;
+export const ClaudeSdkInterruptInputSchema = InterruptInputSchema;
+export type ClaudeSdkInterruptInput = InterruptInput;
 
 export const PreToolUseInputSchema = HookInputBaseSchema.extend({
   hook_event_name: z.literal("PreToolUse"),
@@ -830,7 +849,7 @@ export const HookEventInputSchema = z.discriminatedUnion("hook_event_name", [
   UserPromptSubmitInputSchema,
   UserPromptExpansionInputSchema,
   PreSkillShellCommandInputSchema,
-  ClaudeSdkInterruptInputSchema,
+  InterruptInputSchema,
   PreToolUseInputSchema,
   PermissionRequestInputSchema,
   PostToolUseInputSchema,
@@ -1048,15 +1067,23 @@ export const HookSpecificPreModelSwitchOutputSchema = z.object({
 }).strict();
 export type HookSpecificPreModelSwitchOutput = z.infer<typeof HookSpecificPreModelSwitchOutputSchema>;
 
-/** PostModelSwitch consumes top-level additionalContext, not a hookSpecificOutput object. */
+/** The SDK also exposes model-switch context under hookSpecificOutput. */
+export const HookSpecificPostModelSwitchOutputSchema = z.object({
+  hookEventName: z.literal("PostModelSwitch"),
+  additionalContext: z.string().optional(),
+}).strict();
+export type HookSpecificPostModelSwitchOutput = z.infer<typeof HookSpecificPostModelSwitchOutputSchema>;
+
 export const PostModelSwitchStdoutSchema = z.object({
   additionalContext: z.string().optional(),
   systemMessage: z.string().optional(),
+  hookSpecificOutput: HookSpecificPostModelSwitchOutputSchema.optional(),
 }).loose();
 export type PostModelSwitchStdout = z.infer<typeof PostModelSwitchStdoutSchema>;
 
 export const HookSpecificOutputSchema = z.union([
   HookSpecificPreModelSwitchOutputSchema,
+  HookSpecificPostModelSwitchOutputSchema,
   HookSpecificPreToolUseOutputSchema,
   HookSpecificPreSkillShellCommandOutputSchema,
   HookSpecificPermissionRequestOutputSchema,
@@ -1137,6 +1164,7 @@ export type McpToolHookHandler = z.infer<typeof McpToolHookHandlerSchema>;
 
 export const PromptHookHandlerSchema = HookHandlerCommonSchema.extend({
   type: z.literal("prompt"),
+  continueOnBlock: OptionalBooleanField,
 }).extend(PromptOrAgentHookPromptFieldsSchema.shape);
 export type PromptHookHandler = z.infer<typeof PromptHookHandlerSchema>;
 
@@ -1240,6 +1268,18 @@ export type TeammateMode = z.infer<typeof TeammateModeSchema>;
 // Settings: full settings.json schema
 // ---------------------------------------------------------------------------
 
+const claudeHookSettings = {
+  hooks: HooksConfigSchema.optional(),
+  disableAllHooks: OptionalBooleanField,
+  allowManagedHooksOnly: OptionalBooleanField,
+  strictPluginOnlyCustomization: z.union([
+    z.literal(true),
+    z.array(z.enum(["skills", "agents", "hooks", "mcp"])),
+  ]).optional(),
+  allowedHttpHookUrls: z.array(z.string()).optional(),
+  httpHookAllowedEnvVars: z.array(z.string()).optional(),
+};
+
 /**
  * Complete `~/.claude/settings.json` schema modelling hooks, permissions,
  * environment, plugins, and all known top-level fields.
@@ -1250,8 +1290,7 @@ export type TeammateMode = z.infer<typeof TeammateModeSchema>;
 export const ClaudeSettingsSchema = z
   .object({
     // Hooks
-    hooks: HooksConfigSchema.optional(),
-    disableAllHooks: OptionalBooleanField,
+    ...claudeHookSettings,
 
     // Permissions
     permissions: SettingsPermissionsSchema.optional(),
@@ -1287,12 +1326,7 @@ export type ClaudeSettings = z.infer<typeof ClaudeSettingsSchema>;
  *
  * For the full settings shape, see {@link ClaudeSettingsSchema}.
  */
-export const ClaudeSettingsFragmentSchema = z
-  .object({
-    hooks: HooksConfigSchema.optional(),
-    disableAllHooks: OptionalBooleanField,
-  })
-  .loose();
+export const ClaudeSettingsFragmentSchema = z.object(claudeHookSettings).loose();
 export type ClaudeSettingsFragment = z.infer<typeof ClaudeSettingsFragmentSchema>;
 
 /**

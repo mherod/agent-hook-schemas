@@ -11,9 +11,9 @@ import {
 describe("Claude agent tool reference updates", () => {
   test("recognizes the newly documented canonical tool names", () => {
     const additions = [
-      "Artifact", "CronCreate", "CronDelete", "CronList", "EndConversation",
+      "Artifact", "CodeHost", "CronCreate", "CronDelete", "CronList", "EndConversation",
       "EnterPlanMode", "EnterWorktree", "ExitWorktree", "ListAgents",
-      "ListMcpResourcesTool", "LSP", "Monitor", "NotebookEdit", "PowerShell",
+      "ListMcpResourcesTool", "LSP", "McpEvents", "Monitor", "NotebookEdit", "PowerShell",
       "PushNotification", "ReadMcpResourceTool", "RemoteTrigger", "ReportFindings",
       "ScheduleWakeup", "SendFeedback", "SendMessage", "SendUserFile",
       "ShareOnboardingGuide", "Skill", "SubagentHandback", "TodoWrite", "WaitForMcpServers", "Workflow",
@@ -21,7 +21,7 @@ describe("Claude agent tool reference updates", () => {
     for (const name of additions) {
       expect(ClaudeCodeBuiltinToolNameSchema.safeParse(name).success, name).toBe(true);
     }
-    expect(ClaudeCodeBuiltinToolNameSchema.options).toHaveLength(54);
+    expect(ClaudeCodeBuiltinToolNameSchema.options).toHaveLength(56);
     for (const name of ["Bash", "Agent", "Read", "TaskCreate", "TaskStop", "WebSearch"]) {
       expect(ClaudeCodeBuiltinToolNameSchema.safeParse(name).success).toBe(true);
     }

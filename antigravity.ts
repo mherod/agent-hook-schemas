@@ -68,6 +68,7 @@ export type AntigravityHooksFile = z.infer<typeof AntigravityHooksFileSchema>;
 export const AntigravityHookInputBaseSchema = z
   .object({
     conversationId: OptionalStringField,
+    rootConversationId: OptionalStringField,
     hookEventName: OptionalStringField,
     cwd: OptionalStringField,
     lastUserInput: OptionalStringField,
@@ -105,6 +106,7 @@ export const AntigravityPostToolUseInputSchema = AntigravityHookInputBaseSchema.
   hookEventName: z.literal("PostToolUse").optional(),
   toolCall: AntigravityToolCallSchema.optional(),
   stepIdx: OptionalNumberField,
+  result: OptionalStringField,
   error: OptionalStringField,
 }).loose();
 export type AntigravityPostToolUseInput = z.infer<typeof AntigravityPostToolUseInputSchema>;
@@ -129,6 +131,7 @@ export const AntigravityStopInputSchema = AntigravityHookInputBaseSchema.extend(
   terminationReason: OptionalStringField,
   error: OptionalStringField,
   fullyIdle: OptionalBooleanField,
+  continuationActive: OptionalBooleanField,
 }).loose();
 export type AntigravityStopInput = z.infer<typeof AntigravityStopInputSchema>;
 
@@ -207,7 +210,8 @@ export type AntigravityPreToolUseDecision = z.infer<typeof AntigravityPreToolUse
 
 export const AntigravityPreToolUseStdoutSchema = z
   .object({
-    decision: AntigravityPreToolUseDecisionSchema,
+    // An omitted decision delegates to remaining hooks and normal checks.
+    decision: AntigravityPreToolUseDecisionSchema.default("allow"),
     reason: OptionalStringField,
     permissionOverrides: z.array(z.string()).optional(),
     overwrite: JsonObjectSchema.optional(),
@@ -215,7 +219,10 @@ export const AntigravityPreToolUseStdoutSchema = z
   .loose();
 export type AntigravityPreToolUseStdout = z.infer<typeof AntigravityPreToolUseStdoutSchema>;
 
-export const AntigravityPostToolUseStdoutSchema = z.object({}).loose();
+export const AntigravityPostToolUseStdoutSchema = z.object({
+  /** An empty string clears the result. Omit to leave it unchanged. */
+  overwriteResult: OptionalStringField,
+}).loose();
 export type AntigravityPostToolUseStdout = z.infer<typeof AntigravityPostToolUseStdoutSchema>;
 
 export const AntigravityStepInjectionSchema = z

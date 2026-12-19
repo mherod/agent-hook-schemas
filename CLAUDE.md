@@ -44,7 +44,7 @@ This is a Zod v4 schema library for AI coding assistant hook stdin/stdout JSON a
 - `antigravity.ts` — Google Antigravity `hooks.json` config, stdin/stdout schemas (6 events, camelCase payload fields), `ParseAntigravityHookInput()`, tool re-exports
 - `antigravity-tool-schemas.ts` — 16 current Antigravity tools and 4 legacy capture names, input/response types, `AntigravityTypedToolCallSchema`, and `ParseAntigravityToolArgs`
 - `antigravity-hooks-integration.ts` — `mergeAntigravityHooksFiles()`, `resolveMatchingAntigravityHandlers()`, matcher/timeout helpers
-- `claude.ts` — Claude Code event schemas (34 CLI registrations and 35 SDK callbacks), tool input/response schemas, settings schema, `ParseHookInput()` discriminated union parser, stdout schemas
+- `claude.ts` — Claude Code event schemas (35 CLI and SDK events including `Interrupt`), tool input/response schemas, settings schema, `ParseHookInput()` discriminated union parser, stdout schemas
 - `claude-hooks-integration.ts` — `mergeClaudeHooksFiles()`, `resolveMatchingClaudeHandlers()`, matcher/`if` guard evaluation
 - `claude-tasks.ts` — Claude Code task management tool input/response schemas (TaskCreate, TaskUpdate, TaskGet, TaskList, TaskOutput, TaskStop)
 - `claude-agents.ts` — Claude Agent/Task, ListAgents and SendMessage decoded input schemas; unknown messaging protocols and outputs are not modeled
@@ -119,7 +119,7 @@ This is a Zod v4 schema library for AI coding assistant hook stdin/stdout JSON a
 
 **Intentional platform differences (NOT consolidated):**
 - **Input base schemas** differ across agents. Cursor provides generation and workspace metadata, Codex has event-specific model and agent metadata, Gemini adds a timestamp, and Antigravity uses camelCase protojson keys.
-- **Decision enums** vary by event. Claude PreToolUse accepts `allow`, `deny`, `ask`, and `defer`. Codex uses `allow`, `deny`, and `ask` for tool permissions. Gemini has `allow`, `deny`, `block`, and `ask`. Antigravity PreToolUse requires one of `allow`, `auto_approve`, `deny`, `ask`, `force_ask`, or `deny_unless_prior_grant`.
+- **Decision enums** vary by event. Claude PreToolUse accepts `allow`, `deny`, `ask`, and `defer`. Codex uses `allow`, `deny`, and `ask` for tool permissions. Gemini has `allow`, `deny`, `block`, and `ask`. Native Antigravity PreToolUse defaults to `allow` and also accepts `auto_approve`, `deny`, `ask`, `force_ask`, or `deny_unless_prior_grant`.
 - **Tool inputs** are objects on Claude, Cursor, and Gemini. Codex accepts tool-defined JSON. Antigravity uses an `args` object inside `toolCall`.
 - **Event naming conventions** differ: Claude/Codex use PascalCase (`SessionStart`, `PreToolUse`), Cursor uses camelCase (`sessionStart`, `preToolUse`), Gemini uses PascalCase (`BeforeTool`, `AfterTool`), Antigravity uses PascalCase (`PreToolUse`, `PreInvocation`).
 
