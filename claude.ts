@@ -1137,9 +1137,12 @@ export const ClaudeSdkHookOutputSchema = z.union([
     // A malformed async response must not fall through the loose sync branch.
     async: z.never().optional(),
     asyncTimeout: z.never().optional(),
-    // SDK callbacks may leave elicitation to the user by omitting the action.
     hookSpecificOutput: z.union([
       HookSpecificOutputSchema,
+      // These SDK callbacks nest the same watch list that command stdout returns at the top level.
+      z.strictObject({ hookEventName: z.literal("CwdChanged"), watchPaths: HookCommandOutputSchema.shape.watchPaths }),
+      z.strictObject({ hookEventName: z.literal("FileChanged"), watchPaths: HookCommandOutputSchema.shape.watchPaths }),
+      // SDK callbacks may leave elicitation to the user by omitting the action.
       HookSpecificElicitationOutputSchema.partial({ action: true }),
       HookSpecificElicitationResultOutputSchema.partial({ action: true }),
     ]).optional(),

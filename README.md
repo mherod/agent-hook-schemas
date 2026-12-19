@@ -219,7 +219,12 @@ Both `ClaudeSettingsSchema` and `CopilotSettingsSchema` validate managed hook re
 
 For Claude SDK callbacks, `ClaudeSdkHookOutputSchema` accepts a synchronous
 reply or `{ async: true, asyncTimeout?: number }`. Use `HookCommandOutputSchema`
-for command stdout. A prompt model response with `ok: false` needs a `reason`.
+for command stdout. For `CwdChanged` and `FileChanged`, [SDK callbacks](https://code.claude.com/docs/en/agent-sdk/typescript#synchookjsonoutput)
+return `hookSpecificOutput.watchPaths` alongside `hookSpecificOutput.hookEventName`.
+[Command hooks](https://code.claude.com/docs/en/hooks#cwdchanged) return `watchPaths` at the top level.
+An empty array clears the dynamic watch list.
+
+A prompt model response with `ok: false` needs a `reason`.
 It can also set `impossible: true` when a condition can never be satisfied.
 
 ## September 2026 reference updates

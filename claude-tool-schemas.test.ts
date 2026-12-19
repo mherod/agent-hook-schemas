@@ -2,6 +2,22 @@ import { describe, expect, expectTypeOf, test } from "bun:test";
 import * as claude from "./claude.ts";
 
 describe("Claude hook replies", () => {
+  test("SDK directory and file changes can replace or clear the dynamic watch list", () => {
+    for (const hookEventName of ["CwdChanged", "FileChanged"] as const) {
+      for (const fields of [{}, { watchPaths: [] }, { watchPaths: ["/project/config"] }]) {
+        const output = { hookSpecificOutput: { hookEventName, ...fields } };
+        expect(claude.ClaudeSdkHookOutputSchema.parse(output)).toEqual(output);
+        expect(claude.HookCommandOutputSchema.safeParse(output).success).toBe(false);
+      }
+      for (const watchPaths of ["/project", [42], null]) {
+        const output = { hookSpecificOutput: { hookEventName, watchPaths } };
+        expect(claude.ClaudeSdkHookOutputSchema.safeParse(output).success).toBe(false);
+      }
+    }
+    const command = { watchPaths: ["/project/config"] };
+    expect(claude.HookCommandOutputSchema.parse(command)).toEqual(command);
+  });
+
   test("SDK async replies cannot fall through to a loose synchronous reply", () => {
     for (const asyncReply of [{ async: true }, { async: true, asyncTimeout: 5000 }] as const) {
       expect(claude.ClaudeSdkHookOutputSchema.parse(asyncReply)).toEqual(asyncReply);
