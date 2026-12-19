@@ -3,6 +3,7 @@ import { defineConfig } from "tsup";
 export default defineConfig({
   entry: [
     "index.ts",
+    "agent-plugins.ts",
     "antigravity.ts",
     "antigravity-hooks-integration.ts",
     "claude.ts",

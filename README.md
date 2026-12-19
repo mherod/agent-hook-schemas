@@ -3,6 +3,7 @@
 [Zod](https://zod.dev) schemas and helpers for **hook stdin/stdout JSON** and **hooks config merging** across AI coding assistants.
 
 Supports Claude Code, OpenAI Codex, GitHub Copilot CLI and cloud agent, Gemini CLI, Cursor / Grok Build Agents Window, and Google Antigravity.
+The separate [Agent Plugins 1.1.0 entry](#portable-agent-plugins-hooks) handles the portable protocol used by Antigravity plugins.
 
 ## Features
 
@@ -182,7 +183,8 @@ const copilotResult = CopilotHooksFileSchema.safeParse(hooksJson);
 
 | Import | Description |
 |--------|-------------|
-| `agent-hook-schemas` | Root barrel — re-exports Claude, Codex, Copilot, Cursor, Gemini, Antigravity, and integration modules |
+| `agent-hook-schemas` | Root barrel — re-exports the six provider modules, portable Agent Plugins hooks and integration helpers |
+| `agent-hook-schemas/agent-plugins` | Agent Plugins 1.1.0 configuration, event inputs, tool profiles and event-specific replies |
 | `agent-hook-schemas/antigravity` | Google Antigravity `hooks.json`, stdin/stdout schemas, 16 current tool argument schemas and parsers for older captures |
 | `agent-hook-schemas/antigravity-hooks-integration` | `mergeAntigravityHooksFiles`, `resolveMatchingAntigravityHandlers`, matcher/timeout helpers |
 | `agent-hook-schemas/claude` | Claude Code event schemas, tool input parsers, handler types, stdout schemas |
@@ -230,6 +232,48 @@ runtime honors only for SDK programmatic hooks. Empty replacements are rejected.
 PascalCase `PreToolUse` resolves Claude tool aliases and `*`/`**` wildcards;
 native camelCase events retain anchored regex matching. `postToolUse` now filters
 on the tool name as documented.
+
+## Portable Agent Plugins hooks
+
+Use this entry for a plugin-root `hooks.json` with the [Agent Plugins 1.1.0 schema](https://agent-plugins.org/schemas/1.1.0/hooks.schema.json).
+Native Antigravity hooks use named groups and camelCase payloads. Portable handlers
+receive snake_case fields and accept separate executable and argument strings.
+
+```ts
+import {
+  ParseAgentPluginsHooksFile, ParseAgentPluginsHookInput, ParseAgentPluginsHookStdout,
+} from "agent-hook-schemas/agent-plugins";
+
+const file = ParseAgentPluginsHooksFile({
+  $schema: "https://agent-plugins.org/schemas/1.1.0/hooks.schema.json",
+  hooks: { PreToolUse: [{ command: "./bin/check", args: ["--quiet"] }] },
+});
+const input = ParseAgentPluginsHookInput({
+  hook_event_name: "PreToolUse", session_id: "root", cwd: "/project",
+  tool_use_id: "call-1", tool_name: "read_file", tool_input: { path: "/project/README.md" },
+});
+const result = ParseAgentPluginsHookStdout("PreToolUse", "  "); // success with undefined data
+```
+
+For a process that exited successfully, empty stdout or JSON whitespace means no
+opinion. `{}` is invalid. Use `ParseAgentPluginsHookOutput(event, json)` for a
+decoded JSON object.
+
+| Event | Accepted JSON reply |
+|---|---|
+| `SessionStart`, `PostToolUse` | `additional_context` |
+| `UserPromptSubmit` | `additional_context` or `decision: "deny"` with a reason |
+| `PreToolUse` | `decision: "allow"` or `decision: "deny"` with a reason |
+| `Stop` | `decision: "continue"` with a reason |
+
+Context and reasons must be nonempty. Event inputs preserve unfamiliar fields
+and profiles. Use `AgentPluginsToolProfileSchema` before a tool call and
+`AgentPluginsToolAfterProfileSchema` afterwards to narrow known profiles.
+The [specification](https://agent-plugins.org/specification) defines `mcp`, `shell`,
+`file.read`, `file.modify`, `web.fetch` and `web.search`.
+[Antigravity](https://antigravity.google/docs/build-plugins/#portable-hooks-hooksjson-110)
+currently omits profiles. Command validation checks spelling and path segments.
+The host must resolve executable paths and symlinks and enforce plugin root containment.
 
 ## Tool schemas
 

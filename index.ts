@@ -1,3 +1,4 @@
+export * from "./agent-plugins.ts";
 export * from "./antigravity.ts";
 export * from "./antigravity-hooks-integration.ts";
 export * from "./claude.ts";

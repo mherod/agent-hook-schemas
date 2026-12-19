@@ -41,6 +41,7 @@ This is a Zod v4 schema library for AI coding assistant hook stdin/stdout JSON a
 
 ### Module layout (public entries are listed in `package.json` exports and `tsup.config.ts`)
 
+- `agent-plugins.ts` — portable Agent Plugins 1.1.0 hooks, five snake_case payloads and six optional tool profiles. Keep configuration and results closed, and handler inputs loose recursively. Native Antigravity uses a separate protocol.
 - `antigravity.ts` — Google Antigravity `hooks.json` config, stdin/stdout schemas (6 events, camelCase payload fields), `ParseAntigravityHookInput()`, tool re-exports
 - `antigravity-tool-schemas.ts` — 16 current Antigravity tools and 4 legacy capture names, input/response types, `AntigravityTypedToolCallSchema`, and `ParseAntigravityToolArgs`
 - `antigravity-hooks-integration.ts` — `mergeAntigravityHooksFiles()`, `resolveMatchingAntigravityHandlers()`, matcher/timeout helpers

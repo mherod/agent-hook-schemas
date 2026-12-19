@@ -8,7 +8,7 @@ import { spawnSync } from "node:child_process";
 describe("dist bundle smoke test", () => {
   for (const runtime of ["node", process.execPath]) {
     for (const entry of ["agent-hook-schemas", "agent-hook-schemas/codex", "agent-hook-schemas/copilot",
-      "agent-hook-schemas/codex-tools", "agent-hook-schemas/codex-app-tools",
+      "agent-hook-schemas/agent-plugins", "agent-hook-schemas/codex-tools", "agent-hook-schemas/codex-app-tools",
       "agent-hook-schemas/codex-hooks-integration", "agent-hook-schemas/copilot-hooks-integration"]) {
       test(`${runtime === "node" ? "Node" : "Bun"}: ${entry} initializes first in a fresh process`, () => {
         const result = spawnSync(runtime, ["scripts/check-bundle-imports.mjs", entry], {
@@ -27,6 +27,17 @@ describe("dist bundle smoke test", () => {
     for (const [key, value] of Object.entries(dist)) {
       expect(value, `dist/index.js export "${key}" is undefined`).toBeDefined();
     }
+  });
+
+  test("portable hooks share the root entry and stay separate from native Antigravity", async () => {
+    const root = await import("agent-hook-schemas");
+    const portable = await import("agent-hook-schemas/agent-plugins");
+    expect(portable.AgentPluginsHooksFileSchema).toBe(root.AgentPluginsHooksFileSchema);
+    const input = { hook_event_name: "UserPromptSubmit", session_id: "one", cwd: "/work", prompt: "" } as const;
+    expect(portable.ParseAgentPluginsHookInput(input).data).toEqual(input);
+    expect(root.ParseAgentPluginsHookStdout("PreToolUse", "  ")).toEqual({ success: true, data: undefined });
+    expect(portable.ParseAgentPluginsHookOutput("PreToolUse", {}).success).toBe(false);
+    expect(root.ParseAntigravityHookOutput("PreToolUse", {}).success).toBe(true);
   });
 
   test("agent schemas parse through the published root and subpath exports", async () => {

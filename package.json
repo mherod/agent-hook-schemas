@@ -11,6 +11,10 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./agent-plugins": {
+      "types": "./dist/agent-plugins.d.ts",
+      "import": "./dist/agent-plugins.js"
+    },
     "./antigravity": {
       "types": "./dist/antigravity.d.ts",
       "import": "./dist/antigravity.js"
