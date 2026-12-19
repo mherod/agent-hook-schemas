@@ -1,11 +1,13 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, expectTypeOf, test } from "bun:test";
 import { ClaudeCodeBuiltinToolNameSchema, ParseHookInput } from "./claude.ts";
 import {
   AgentToolInputSchema,
   ParseAgentToolInput,
+  ParseAgentToolResponse,
   ParseClaudeAgentToolInput,
   ParseListAgentsToolInput,
   ParseSendMessageToolInput,
+  ParseSubagentHandbackToolInput,
 } from "./claude-agents.ts";
 
 describe("Claude agent tool reference updates", () => {
@@ -73,6 +75,41 @@ describe("Claude agent tool reference updates", () => {
     const payload = { future_filter: { active: true } };
     expect(ParseListAgentsToolInput(payload)).toEqual({ success: true, data: payload });
     expect(ParseListAgentsToolInput([]).success).toBe(false);
+  });
+
+  test("reads the subagent report from handback input with full hook metadata", () => {
+    const tool_input = { message: "All checks passed", future: true };
+    const call = { hook_event_name: "PreToolUse", tool_use_id: "call", tool_name: "SubagentHandback" as const, tool_input };
+    expect(ParseSubagentHandbackToolInput(tool_input).data).toEqual(tool_input);
+    expect(ParseClaudeAgentToolInput(call).data).toEqual(call);
+    expect(ParseClaudeAgentToolInput({ ...call, tool_input: { message: false } }).success).toBe(false);
+    expect(ParseSubagentHandbackToolInput({}).success).toBe(false);
+  });
+
+  test("distinguishes Agent completion, backgrounding and remote launch", () => {
+    const run = { agentId: "agent", resolvedModel: "first", modelsUsed: ["first", "second"] };
+    const usage = { input_tokens: 9, output_tokens: 1, cache_creation_input_tokens: null,
+      cache_read_input_tokens: 0, server_tool_use: null, cache_creation: null, service_tier: "standard" };
+    const complete = {
+      ...run, status: "completed" as const, totalToolUseCount: 1, totalDurationMs: 10, totalTokens: 10,
+      content: [{ type: "text" as const, text: "Report delivered", citations: null }],
+      usage, toolsUsed: ["Read"], worktreePath: "/work", future: true,
+    };
+    const launch = { description: "Check", prompt: "Check this", outputFile: "/out" };
+    const background = { ...run, ...launch, status: "async_launched" as const, isAsync: true as const };
+    const remote = { ...launch, status: "remote_launched" as const, taskId: "t", sessionUrl: "https://example.test/t" };
+    for (const payload of [complete, background, remote]) {
+      expect(ParseAgentToolResponse(payload)).toEqual({ success: true, data: payload });
+    }
+    const parsed = ParseAgentToolResponse(complete);
+    if (!parsed.success || parsed.data.status !== "completed") throw new Error("Expected completed Agent");
+    expectTypeOf(parsed.data.usage.input_tokens).toEqualTypeOf<number>();
+    expect(parsed.data.modelsUsed).toEqual(run.modelsUsed);
+    for (const invalid of [
+      { ...complete, usage: { ...usage, output_tokens: "one" } }, { ...complete, content: [{ type: "text" }] },
+      { ...complete, modelsUsed: [2] }, { ...background, isAsync: false }, { ...remote, sessionUrl: undefined },
+      { ...remote, status: "unknown" },
+    ]) expect(ParseAgentToolResponse(invalid).success).toBe(false);
   });
 
   test("SendMessage retains plain text and does not truncate a summary", () => {

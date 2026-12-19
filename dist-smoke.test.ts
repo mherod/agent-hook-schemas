@@ -48,6 +48,11 @@ describe("dist bundle smoke test", () => {
     expect(claude.ParseSendMessageToolInput(message)).toEqual({ success: true, data: message });
     expect(root.ParseSendMessageToolInput(message)).toEqual({ success: true, data: message });
     expect(claude.AgentToolInputSchema.parse({ prompt: "Review" })).toEqual({ prompt: "Review" });
+    const handback = { tool_name: "SubagentHandback" as const, tool_input: { message: "Done" } };
+    expect(claude.ParseClaudeAgentToolInput(handback).data).toEqual(handback);
+    expect(root.ParseAgentToolResponse).toBe(claude.ParseAgentToolResponse);
+    expect(root.ReadToolResponseSchema.safeParse({ type: "pdf", file: { filePath: "/paper.pdf", base64: "", originalSize: 0 } }).success).toBe(true);
+    expect(root.ClaudeSdkHookOutputSchema.safeParse({ async: true, asyncTimeout: "invalid" }).success).toBe(false);
     const call = { tool_name: "spawn_agent" as const, tool_input: { task_name: "review", message: "Review" } };
     expect(codex.ParseCodexCollaborationV2ToolInput(call)).toEqual({ success: true, data: call });
     expect(root.ParseCodexCollaborationV2ToolInput(call)).toEqual({ success: true, data: call });

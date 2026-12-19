@@ -48,7 +48,8 @@ This is a Zod v4 schema library for AI coding assistant hook stdin/stdout JSON a
 - `claude.ts` — Claude Code event schemas (35 CLI and SDK events including `Interrupt`), tool input/response schemas, settings schema, `ParseHookInput()` discriminated union parser, stdout schemas
 - `claude-hooks-integration.ts` — `mergeClaudeHooksFiles()`, `resolveMatchingClaudeHandlers()`, matcher/`if` guard evaluation
 - `claude-tasks.ts` — Claude Code task management tool input/response schemas (TaskCreate, TaskUpdate, TaskGet, TaskList, TaskOutput, TaskStop)
-- `claude-agents.ts` — Claude Agent/Task, ListAgents and SendMessage decoded input schemas; unknown messaging protocols and outputs are not modeled
+- `claude-agents.ts` — Claude Agent/Task, ListAgents, SendMessage and SubagentHandback inputs plus the three Agent response statuses
+- `claude-tool-schemas.ts` — Claude tool arguments and structured results, including Read variants, Monitor sources and plan approval. Keep the retired `file_unchanged` result for saved captures.
 - `codex.ts` — Public compatibility barrel for Codex schemas and integration helpers
 - `codex-schemas.ts` — Internal Codex event schemas (14 events), event-specific stdout, command/MCP handlers, skipped compatibility entries, and stdin parser
 - `codex-tasks.ts` — Codex `update_plan` argument, function-call envelope, and output schemas

@@ -1124,10 +1124,37 @@ export const HookCommandOutputSchema = z
   .loose();
 export type HookCommandOutput = z.infer<typeof HookCommandOutputSchema>;
 
+/** Agent SDK callback replies. The async form is separate from command stdout. */
+export const ClaudeSdkAsyncHookOutputSchema = z.strictObject({
+  async: z.literal(true),
+  asyncTimeout: z.number().optional(),
+});
+export type ClaudeSdkAsyncHookOutput = z.infer<typeof ClaudeSdkAsyncHookOutputSchema>;
+
+export const ClaudeSdkHookOutputSchema = z.union([
+  ClaudeSdkAsyncHookOutputSchema,
+  HookCommandOutputSchema.extend({
+    // A malformed async response must not fall through the loose sync branch.
+    async: z.never().optional(),
+    asyncTimeout: z.never().optional(),
+    // SDK callbacks may leave elicitation to the user by omitting the action.
+    hookSpecificOutput: z.union([
+      HookSpecificOutputSchema,
+      HookSpecificElicitationOutputSchema.partial({ action: true }),
+      HookSpecificElicitationResultOutputSchema.partial({ action: true }),
+    ]).optional(),
+  }),
+]);
+export type ClaudeSdkHookOutput = z.infer<typeof ClaudeSdkHookOutputSchema>;
+
 /** Prompt / agent hook model response. */
 export const PromptHookModelResponseSchema = z.object({
   ok: z.boolean(),
   reason: z.string().optional(),
+  impossible: OptionalBooleanField,
+}).refine(reply => reply.ok || reply.reason !== undefined, {
+  message: "A blocking response requires a reason",
+  path: ["reason"],
 });
 export type PromptHookModelResponse = z.infer<typeof PromptHookModelResponseSchema>;
 

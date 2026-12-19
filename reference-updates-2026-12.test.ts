@@ -524,6 +524,21 @@ describe("Antigravity file, MCP and decision contracts", () => {
     }
   });
 
+  test("accepts zero-based integer counters and integer timeout seconds", () => {
+    for (const [event, field] of [
+      ["PreToolUse", "stepIdx"], ["PostToolUse", "stepIdx"], ["PreInvocation", "invocationNum"],
+      ["PostInvocation", "invocationNum"], ["PreInvocation", "initialNumSteps"],
+      ["PostInvocation", "initialNumSteps"], ["Stop", "executionNum"],
+    ] as const) {
+      expect(ant.ParseAntigravityHookInput(event, { [field]: 0 }).success).toBe(true);
+      expect(ant.ParseAntigravityHookInput(event, { [field]: -1 }).success).toBe(false);
+      expect(ant.ParseAntigravityHookInput(event, { [field]: 1.5 }).success).toBe(false);
+    }
+    for (const timeout of [0.1, -1]) {
+      expect(ant.AntigravityCommandHookHandlerSchema.safeParse({ ...command, timeout }).success).toBe(false);
+    }
+  });
+
   test("types the root conversation, post-tool text and stop continuation state", () => {
     expectTypeOf<ant.AntigravityHookInputBase["rootConversationId"]>().toEqualTypeOf<string | undefined>();
     expectTypeOf<ant.AntigravityPostToolUseInput["result"]>().toEqualTypeOf<string | undefined>();

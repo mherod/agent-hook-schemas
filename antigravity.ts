@@ -2,7 +2,6 @@ import { z } from "zod";
 import {
   JsonObjectSchema,
   OptionalBooleanField,
-  OptionalNumberField,
   OptionalStringField,
 } from "./common.ts";
 
@@ -31,7 +30,7 @@ export type AntigravityHookEventName = z.infer<typeof AntigravityHookEventNameSc
 export const AntigravityCommandHookHandlerSchema = z.object({
   type: z.literal("command").default("command").optional(),
   command: z.string(),
-  timeout: OptionalNumberField,
+  timeout: z.int().nonnegative().optional(),
 });
 export type AntigravityCommandHookHandler = z.infer<typeof AntigravityCommandHookHandlerSchema>;
 
@@ -95,17 +94,19 @@ export const AntigravityToolCallSchema = z
   .loose();
 export type AntigravityToolCall = z.infer<typeof AntigravityToolCallSchema>;
 
+// Zero-based indices and step counts may be absent in partial hook captures.
+const optionalCounter = z.int().nonnegative().optional();
 export const AntigravityPreToolUseInputSchema = AntigravityHookInputBaseSchema.extend({
   hookEventName: z.literal("PreToolUse").optional(),
   toolCall: AntigravityToolCallSchema.optional(),
-  stepIdx: OptionalNumberField,
+  stepIdx: optionalCounter,
 }).loose();
 export type AntigravityPreToolUseInput = z.infer<typeof AntigravityPreToolUseInputSchema>;
 
 export const AntigravityPostToolUseInputSchema = AntigravityHookInputBaseSchema.extend({
   hookEventName: z.literal("PostToolUse").optional(),
   toolCall: AntigravityToolCallSchema.optional(),
-  stepIdx: OptionalNumberField,
+  stepIdx: optionalCounter,
   result: OptionalStringField,
   error: OptionalStringField,
 }).loose();
@@ -113,21 +114,21 @@ export type AntigravityPostToolUseInput = z.infer<typeof AntigravityPostToolUseI
 
 export const AntigravityPreInvocationInputSchema = AntigravityHookInputBaseSchema.extend({
   hookEventName: z.literal("PreInvocation").optional(),
-  invocationNum: OptionalNumberField,
-  initialNumSteps: OptionalNumberField,
+  invocationNum: optionalCounter,
+  initialNumSteps: optionalCounter,
 }).loose();
 export type AntigravityPreInvocationInput = z.infer<typeof AntigravityPreInvocationInputSchema>;
 
 export const AntigravityPostInvocationInputSchema = AntigravityHookInputBaseSchema.extend({
   hookEventName: z.literal("PostInvocation").optional(),
-  invocationNum: OptionalNumberField,
-  initialNumSteps: OptionalNumberField,
+  invocationNum: optionalCounter,
+  initialNumSteps: optionalCounter,
 }).loose();
 export type AntigravityPostInvocationInput = z.infer<typeof AntigravityPostInvocationInputSchema>;
 
 export const AntigravityStopInputSchema = AntigravityHookInputBaseSchema.extend({
   hookEventName: z.literal("Stop").optional(),
-  executionNum: OptionalNumberField,
+  executionNum: optionalCounter,
   terminationReason: OptionalStringField,
   error: OptionalStringField,
   fullyIdle: OptionalBooleanField,
